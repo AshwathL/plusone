@@ -11,7 +11,6 @@ import getpass
 import hashlib
 import hmac
 import secrets
-import sys
 import time
 
 ITERATIONS = 600_000
@@ -88,21 +87,26 @@ class LoginLimiter:
         self._failures.clear()
 
 
+NEEDS_TERMINAL = (
+    "This needs a real terminal so you can type your password hidden.\n"
+    "Open PowerShell or Windows Terminal, then run:\n"
+    "  cd D:\\Temp-ash\\onemorep\n"
+    "  uv run python -m plusone.auth"
+)
+
+
 def main() -> None:
-    if not sys.stdin.isatty():
-        raise SystemExit(
-            "This needs a real terminal so you can type your password hidden.\n"
-            "Open PowerShell or Windows Terminal, then run:\n"
-            "  cd D:\\Temp-ash\\onemorep\n"
-            "  uv run python -m plusone.auth"
-        )
-    print("PlusOne login setup. Nothing here is sent anywhere; paste the output into your secrets.\n")
-    username = input("Username: ").strip()
-    password = getpass.getpass("Password (hidden): ")
-    if len(password) < 10:
-        raise SystemExit("Use at least 10 characters.")
-    if password != getpass.getpass("Repeat password: "):
-        raise SystemExit("Passwords didn't match.")
+    try:
+        print("PlusOne login setup. Nothing here is sent anywhere; paste the output into your secrets.\n")
+        username = input("Username: ").strip()
+        password = getpass.getpass("Password (hidden): ")
+        if len(password) < 10:
+            raise SystemExit("Use at least 10 characters.")
+        if password != getpass.getpass("Repeat password: "):
+            raise SystemExit("Passwords didn't match.")
+    except (EOFError, KeyboardInterrupt):
+        # No keyboard attached (for example a tool that runs commands without a terminal).
+        raise SystemExit("\n\n" + NEEDS_TERMINAL) from None
     print("\n# --- add to .streamlit/secrets.toml (local) or the host's Secrets box ---")
     print(f'auth_username = "{username}"')
     print(f'auth_password_hash = "{hash_password(password)}"')
