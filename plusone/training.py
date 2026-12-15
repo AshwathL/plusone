@@ -1,0 +1,94 @@
+"""Pure training maths for PlusOne: e1RM, double-progression suggestions, PR detection."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+
+def epley_1rm(weight: float, reps: int) -> float:
+    """Estimated one-rep max (Epley). A single is its own 1RM."""
+    if reps <= 0 or weight <= 0:
+        return 0.0
+    if reps == 1:
+        return float(weight)
+    return float(weight * (1 + reps / 30))
+
+
+@dataclass
+class Suggestion:
+    weight_kg: float
+    reps: int
+    reason: str
+    increased: bool = False
+
+
+def suggest_next(
+    last_sets: list[tuple[float, int]],
+    target_sets: int,
+    rep_min: int,
+    rep_max: int,
+    increment_kg: float,
+) -> Suggestion | None:
+    """Double progression.
+
+    Work inside the rep range at one weight; once every planned set reaches the top of the
+    range, add weight and drop back to the bottom of the range.
+
+    ``last_sets`` are the working sets of the previous session for this exercise.
+    """
+    if not last_sets:
+        return None
+    top_weight = max(w for w, _ in last_sets)
+    at_top = [r for w, r in last_sets if abs(w - top_weight) < 1e-6]
+    inc = increment_kg if increment_kg > 0 else 2.5
+
+    if len(at_top) >= target_sets and all(r >= rep_max for r in at_top[:target_sets]):
+        return Suggestion(
+            round(top_weight + inc, 2), rep_min,
+            f"You hit {rep_max} reps on all {target_sets} sets last time, so add weight.", True,
+        )
+    lowest = min(at_top)
+    if lowest < rep_min:
+        return Suggestion(top_weight, rep_min, f"Last time dipped under {rep_min} reps. Repeat the weight and rebuild.")
+    return Suggestion(top_weight, min(rep_max, lowest + 1), "Same weight; beat last session by one rep on your weakest set.")
+
+
+def session_summary(sets: pd.DataFrame) -> pd.DataFrame:
+    """One row per (exercise, workout) with top set, e1RM and volume. Expects working sets only."""
+    if sets.empty:
+        return pd.DataFrame(columns=["workout_id", "day", "exercise_id", "top_weight", "top_reps", "e1rm", "volume", "sets"])
+    d = sets.copy()
+    d["e1rm"] = [epley_1rm(w, r) for w, r in zip(d["weight_kg"], d["reps"], strict=True)]
+    d["volume"] = d["weight_kg"] * d["reps"]
+    idx = d.groupby(["workout_id", "exercise_id"])["e1rm"].idxmax()
+    best = d.loc[idx, ["workout_id", "exercise_id", "day", "weight_kg", "reps", "e1rm"]].rename(
+        columns={"weight_kg": "top_weight", "reps": "top_reps"}
+    )
+    agg = d.groupby(["workout_id", "exercise_id"]).agg(volume=("volume", "sum"), sets=("reps", "size")).reset_index()
+    return best.merge(agg, on=["workout_id", "exercise_id"]).sort_values("day").reset_index(drop=True)
+
+
+def detect_prs(current: pd.DataFrame, previous: pd.DataFrame) -> list[dict]:
+    """PRs in ``current`` working sets versus everything in ``previous``.
+
+    Both frames need exercise_id, name, weight_kg, reps. Returns dicts with name, kind, value.
+    """
+    prs: list[dict] = []
+    if current.empty:
+        return prs
+    for ex_id, grp in current.groupby("exercise_id"):
+        name = grp["name"].iloc[0]
+        prev = previous[previous["exercise_id"] == ex_id]
+        if prev.empty:
+            continue  # first time doing it: nothing to beat
+        cur_e1 = max(epley_1rm(w, r) for w, r in zip(grp["weight_kg"], grp["reps"], strict=True))
+        prev_e1 = max(epley_1rm(w, r) for w, r in zip(prev["weight_kg"], prev["reps"], strict=True))
+        cur_w = grp["weight_kg"].max()
+        prev_w = prev["weight_kg"].max()
+        if cur_w > prev_w + 1e-6:
+            prs.append({"name": name, "kind": "Heaviest set", "value": float(cur_w)})
+        elif cur_e1 > prev_e1 + 0.05:
+            prs.append({"name": name, "kind": "Est. 1RM", "value": float(cur_e1)})
+    return prs

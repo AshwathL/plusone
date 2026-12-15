@@ -1,0 +1,43 @@
+# PlusOne theme: warm "ember" accent, light + dark (follows the phone's setting).
+# Primary colors are chosen so white button text stays readable (>= 4.5:1).
+
+[theme]
+base = "light"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseRadius = "0.75rem"
+buttonRadius = "0.75rem"
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 700
+headingFontSizes = ["2rem", "1.5rem", "1.2rem", "1rem", "0.9rem", "0.8rem"]
+headingFontWeights = [800, 700, 700, 600, 600, 600]
+paddingTop = "1rem"
+paddingBottom = "6rem"
+
+[theme.light]
+primaryColor = "#C2410C"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F3EF"
+textColor = "#1C1917"
+borderColor = "#E7E0D8"
+linkColor = "#9A3412"
+chartCategoricalColors = ["#C2410C", "#0E7490", "#4D7C0F", "#7C3AED", "#BE185D", "#A16207", "#475569"]
+
+[theme.dark]
+primaryColor = "#C8501E"
+backgroundColor = "#14110F"
+secondaryBackgroundColor = "#1E1A17"
+textColor = "#F5F1EC"
+borderColor = "#332D28"
+linkColor = "#FDBA74"
+chartCategoricalColors = ["#FB923C", "#22D3EE", "#A3E635", "#A78BFA", "#F472B6", "#FACC15", "#94A3B8"]
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true

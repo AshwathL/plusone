@@ -1,0 +1,449 @@
+"""All reads/writes for PlusOne. Weights are always stored in kg."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timezone
+
+import pandas as pd
+
+from plusone import db, seed, training
+
+# --------------------------------------------------------------------------- #
+# Settings
+# --------------------------------------------------------------------------- #
+
+DEFAULTS: dict[str, object] = {
+    "units": "kg",
+    "sex": "",
+    "birthdate": "",
+    "height_cm": 0.0,
+    "neat": "light",
+    "sessions_per_week": 4,
+    "session_minutes": 60,
+    "cardio_minutes_per_week": 0,
+    "goal_bf": 15.0,
+    "phase": "auto",
+    "pace": "standard",
+    "fat_pct": 25.0,
+    "carb_cycle": False,
+    "bmr_method": "auto",
+    "rest_default": 90,
+    "bulk_ceiling": 18.0,
+}
+
+
+def _parse(key: str, raw: str):
+    default = DEFAULTS[key]
+    try:
+        if isinstance(default, bool):
+            return raw == "1"
+        if isinstance(default, int):
+            return int(float(raw))
+        if isinstance(default, float):
+            return float(raw)
+    except ValueError:
+        return default
+    return raw
+
+
+def get_settings() -> dict:
+    rows = db.query("SELECT key, value FROM settings")
+    stored = dict(zip(rows["key"], rows["value"], strict=True))
+    return {k: (_parse(k, stored[k]) if k in stored else v) for k, v in DEFAULTS.items()}
+
+
+def set_settings(**values) -> None:
+    with db.engine().begin() as conn:
+        for key, value in values.items():
+            if key not in DEFAULTS:
+                raise KeyError(key)
+            raw = ("1" if value else "0") if isinstance(DEFAULTS[key], bool) else str(value)
+            conn.execute(db.text("DELETE FROM settings WHERE key = :k"), {"k": key})
+            conn.execute(db.text("INSERT INTO settings (key, value) VALUES (:k, :v)"), {"k": key, "v": raw})
+
+
+def profile_complete(s: dict) -> bool:
+    return bool(s["sex"] and s["birthdate"] and s["height_cm"] > 0)
+
+
+# --------------------------------------------------------------------------- #
+# Exercises
+# --------------------------------------------------------------------------- #
+
+
+def list_exercises() -> pd.DataFrame:
+    return db.query("SELECT id, name, muscle, equipment, increment_kg, is_custom FROM exercises ORDER BY muscle, name")
+
+
+def add_exercise(name: str, muscle: str, equipment: str, increment_kg: float) -> int:
+    name = name.strip()
+    if not name:
+        raise ValueError("Give the exercise a name.")
+    existing = db.query("SELECT id FROM exercises WHERE LOWER(name) = :n", n=name.lower())
+    if not existing.empty:
+        raise ValueError(f"'{name}' already exists.")
+    return db.insert_row(db.exercises, name=name, muscle=muscle, equipment=equipment, increment_kg=increment_kg, is_custom=1)
+
+
+def set_exercise_increment(exercise_id: int, increment_kg: float) -> None:
+    db.execute("UPDATE exercises SET increment_kg = :i WHERE id = :id", i=increment_kg, id=exercise_id)
+
+
+# --------------------------------------------------------------------------- #
+# Ordering helper
+# --------------------------------------------------------------------------- #
+
+
+def _move(table: str, row_id: int, direction: int, scope_col: str | None = None, scope_val: int | None = None) -> None:
+    """Swap a row with its neighbour (direction -1 = up, +1 = down) and renumber positions 0..n-1."""
+    where = f"WHERE {scope_col} = :scope" if scope_col else ""
+    params = {"scope": scope_val} if scope_col else {}
+    ids = db.query(f"SELECT id FROM {table} {where} ORDER BY position, id", **params)["id"].tolist()
+    if row_id not in ids:
+        return
+    i = ids.index(row_id)
+    j = i + direction
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+    with db.engine().begin() as conn:
+        for pos, id_ in enumerate(ids):
+            conn.execute(db.text(f"UPDATE {table} SET position = :p WHERE id = :id"), {"p": pos, "id": int(id_)})
+
+
+def _next_position(table: str, scope_col: str | None = None, scope_val: int | None = None) -> int:
+    where = f"WHERE {scope_col} = :scope" if scope_col else ""
+    params = {"scope": scope_val} if scope_col else {}
+    row = db.query(f"SELECT COALESCE(MAX(position), -1) + 1 AS p FROM {table} {where}", **params)
+    return int(row["p"].iloc[0])
+
+
+# --------------------------------------------------------------------------- #
+# Routines
+# --------------------------------------------------------------------------- #
+
+
+def list_routines() -> pd.DataFrame:
+    return db.query(
+        """
+        SELECT r.id, r.name, r.position, COUNT(re.id) AS n_exercises
+        FROM routines r LEFT JOIN routine_exercises re ON re.routine_id = r.id
+        GROUP BY r.id, r.name, r.position ORDER BY r.position, r.id
+        """
+    )
+
+
+def routine_exercises(routine_id: int) -> pd.DataFrame:
+    return db.query(
+        """
+        SELECT re.id, re.exercise_id, re.position, re.sets, re.rep_min, re.rep_max, re.rest_sec,
+               e.name, e.muscle, e.equipment, e.increment_kg
+        FROM routine_exercises re JOIN exercises e ON e.id = re.exercise_id
+        WHERE re.routine_id = :rid ORDER BY re.position, re.id
+        """,
+        rid=routine_id,
+    )
+
+
+def create_routine(name: str) -> int:
+    name = name.strip()
+    if not name:
+        raise ValueError("Give the routine a name.")
+    return db.insert_row(db.routines, name=name, position=_next_position("routines"))
+
+
+def rename_routine(routine_id: int, name: str) -> None:
+    name = name.strip()
+    if not name:
+        raise ValueError("Name can't be empty.")
+    db.execute("UPDATE routines SET name = :n WHERE id = :id", n=name, id=routine_id)
+
+
+def delete_routine(routine_id: int) -> None:
+    db.execute("DELETE FROM routine_exercises WHERE routine_id = :id", id=routine_id)
+    db.execute("UPDATE workouts SET routine_id = NULL WHERE routine_id = :id", id=routine_id)
+    db.execute("DELETE FROM routines WHERE id = :id", id=routine_id)
+
+
+def move_routine(routine_id: int, direction: int) -> None:
+    _move("routines", routine_id, direction)
+
+
+def duplicate_routine(routine_id: int) -> int:
+    src = db.query("SELECT name FROM routines WHERE id = :id", id=routine_id)
+    new_id = create_routine(f"{src['name'].iloc[0]} (copy)")
+    for row in routine_exercises(routine_id).itertuples():
+        add_to_routine(new_id, int(row.exercise_id), int(row.sets), int(row.rep_min), int(row.rep_max), int(row.rest_sec))
+    return new_id
+
+
+def add_to_routine(routine_id: int, exercise_id: int, sets: int = 3, rep_min: int = 8, rep_max: int = 12, rest_sec: int = 90) -> int:
+    return db.insert_row(
+        db.routine_exercises,
+        routine_id=routine_id, exercise_id=exercise_id, sets=sets, rep_min=rep_min, rep_max=rep_max, rest_sec=rest_sec,
+        position=_next_position("routine_exercises", "routine_id", routine_id),
+    )
+
+
+def update_routine_exercise(row_id: int, sets: int, rep_min: int, rep_max: int, rest_sec: int) -> None:
+    if rep_max < rep_min:
+        raise ValueError("Max reps must be at least min reps.")
+    db.execute(
+        "UPDATE routine_exercises SET sets=:s, rep_min=:a, rep_max=:b, rest_sec=:r WHERE id=:id",
+        s=sets, a=rep_min, b=rep_max, r=rest_sec, id=row_id,
+    )
+
+
+def remove_routine_exercise(row_id: int) -> None:
+    db.execute("DELETE FROM routine_exercises WHERE id = :id", id=row_id)
+
+
+def move_routine_exercise(row_id: int, routine_id: int, direction: int) -> None:
+    _move("routine_exercises", row_id, direction, "routine_id", routine_id)
+
+
+def apply_template(template_name: str) -> list[int]:
+    """Create every routine of a starter template. Returns the new routine ids."""
+    tpl = seed.TEMPLATES[template_name]
+    ex = list_exercises()
+    by_name = dict(zip(ex["name"], ex["id"], strict=True))
+    ids = []
+    for rname, rows in tpl["routines"].items():
+        rid = create_routine(rname)
+        ids.append(rid)
+        for ex_name, n_sets, lo, hi, rest in rows:
+            add_to_routine(rid, int(by_name[ex_name]), n_sets, lo, hi, rest)
+    return ids
+
+
+# --------------------------------------------------------------------------- #
+# Workouts
+# --------------------------------------------------------------------------- #
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def active_workout() -> dict | None:
+    df = db.query("SELECT * FROM workouts WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1")
+    return None if df.empty else df.iloc[0].to_dict()
+
+
+def start_workout(routine_id: int | None, today: date) -> int:
+    name = "Quick workout"
+    rows = pd.DataFrame()
+    if routine_id is not None:
+        name = str(db.query("SELECT name FROM routines WHERE id = :id", id=routine_id)["name"].iloc[0])
+        rows = routine_exercises(routine_id)
+    wid = db.insert_row(
+        db.workouts, routine_id=routine_id, name=name, day=today.isoformat(), started_at=utc_now(), finished_at=None, notes=""
+    )
+    for i, r in enumerate(rows.itertuples()):
+        db.insert_row(
+            db.workout_exercises, workout_id=wid, exercise_id=int(r.exercise_id), position=i,
+            sets=int(r.sets), rep_min=int(r.rep_min), rep_max=int(r.rep_max), rest_sec=int(r.rest_sec),
+        )
+    return wid
+
+
+def workout_exercises(workout_id: int) -> pd.DataFrame:
+    return db.query(
+        """
+        SELECT we.id, we.exercise_id, we.position, we.sets, we.rep_min, we.rep_max, we.rest_sec,
+               e.name, e.muscle, e.equipment, e.increment_kg
+        FROM workout_exercises we JOIN exercises e ON e.id = we.exercise_id
+        WHERE we.workout_id = :wid ORDER BY we.position, we.id
+        """,
+        wid=workout_id,
+    )
+
+
+def add_workout_exercise(workout_id: int, exercise_id: int, sets: int = 3, rep_min: int = 8, rep_max: int = 12, rest_sec: int = 90) -> int:
+    return db.insert_row(
+        db.workout_exercises, workout_id=workout_id, exercise_id=exercise_id, sets=sets, rep_min=rep_min, rep_max=rep_max,
+        rest_sec=rest_sec, position=_next_position("workout_exercises", "workout_id", workout_id),
+    )
+
+
+def remove_workout_exercise(we_id: int) -> None:
+    db.execute("DELETE FROM sets WHERE workout_exercise_id = :id", id=we_id)
+    db.execute("DELETE FROM workout_exercises WHERE id = :id", id=we_id)
+
+
+def workout_sets(workout_id: int) -> pd.DataFrame:
+    return db.query(
+        "SELECT id, workout_exercise_id, exercise_id, set_no, weight_kg, reps, warmup FROM sets WHERE workout_id = :wid ORDER BY workout_exercise_id, set_no, id",
+        wid=workout_id,
+    )
+
+
+def log_set(workout_id: int, we_id: int, exercise_id: int, weight_kg: float, reps: int, warmup: bool) -> int:
+    n = db.query("SELECT COUNT(*) AS n FROM sets WHERE workout_exercise_id = :id", id=we_id)["n"].iloc[0]
+    return db.insert_row(
+        db.sets, workout_id=workout_id, workout_exercise_id=we_id, exercise_id=exercise_id, set_no=int(n) + 1,
+        weight_kg=float(weight_kg), reps=int(reps), warmup=int(warmup), created_at=utc_now(),
+    )
+
+
+def undo_last_set(we_id: int) -> None:
+    last = db.query("SELECT MAX(id) AS id FROM sets WHERE workout_exercise_id = :id", id=we_id)["id"].iloc[0]
+    if pd.notna(last):
+        db.execute("DELETE FROM sets WHERE id = :id", id=int(last))
+
+
+def finish_workout(workout_id: int, notes: str = "") -> None:
+    db.execute("UPDATE workouts SET finished_at = :f, notes = :n WHERE id = :id", f=utc_now(), n=notes, id=workout_id)
+
+
+def discard_workout(workout_id: int) -> None:
+    db.execute("DELETE FROM sets WHERE workout_id = :id", id=workout_id)
+    db.execute("DELETE FROM workout_exercises WHERE workout_id = :id", id=workout_id)
+    db.execute("DELETE FROM workouts WHERE id = :id", id=workout_id)
+
+
+def delete_workout(workout_id: int) -> None:
+    discard_workout(workout_id)
+
+
+def workout_detail(workout_id: int) -> pd.DataFrame:
+    """Every set (warm-ups included) of a workout with its exercise name."""
+    return db.query(
+        """
+        SELECT s.id AS set_id, e.name, s.set_no, s.weight_kg, s.reps, s.warmup, we.position
+        FROM sets s JOIN exercises e ON e.id = s.exercise_id JOIN workout_exercises we ON we.id = s.workout_exercise_id
+        WHERE s.workout_id = :wid ORDER BY we.position, s.set_no, s.id
+        """,
+        wid=workout_id,
+    )
+
+
+def update_set(set_id: int, weight_kg: float, reps: int) -> None:
+    db.execute("UPDATE sets SET weight_kg = :w, reps = :r WHERE id = :id", w=float(weight_kg), r=int(reps), id=set_id)
+
+
+def delete_set(set_id: int) -> None:
+    db.execute("DELETE FROM sets WHERE id = :id", id=set_id)
+
+
+def last_sessions(exercise_ids: list[int], exclude_workout_id: int) -> dict[int, dict]:
+    """Most recent finished session per exercise: {exercise_id: {"day": str, "sets": [(kg, reps), ...]}}."""
+    if not exercise_ids:
+        return {}
+    df = db.query(
+        """
+        SELECT s.exercise_id, s.workout_id, s.weight_kg, s.reps, s.set_no, w.day, w.started_at
+        FROM sets s JOIN workouts w ON w.id = s.workout_id
+        WHERE w.finished_at IS NOT NULL AND s.warmup = 0 AND s.workout_id <> :wid AND s.exercise_id IN :ids
+        """,
+        wid=exclude_workout_id, ids=[int(i) for i in exercise_ids],
+    )
+    out: dict[int, dict] = {}
+    for ex_id, grp in df.groupby("exercise_id"):
+        latest = grp.sort_values(["started_at", "workout_id"]).iloc[-1]["workout_id"]
+        cur = grp[grp["workout_id"] == latest].sort_values("set_no")
+        out[int(ex_id)] = {"day": str(cur["day"].iloc[0]), "sets": list(zip(cur["weight_kg"], cur["reps"].astype(int), strict=True))}
+    return out
+
+
+def next_routine_id() -> int | None:
+    """The routine after the one you trained most recently (cycling in routine order)."""
+    routines = list_routines()
+    if routines.empty:
+        return None
+    last = db.query(
+        "SELECT routine_id FROM workouts WHERE finished_at IS NOT NULL AND routine_id IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1"
+    )
+    ids = routines["id"].astype(int).tolist()
+    if last.empty or int(last["routine_id"].iloc[0]) not in ids:
+        return ids[0]
+    return ids[(ids.index(int(last["routine_id"].iloc[0])) + 1) % len(ids)]
+
+
+def recent_workouts(limit: int = 20) -> pd.DataFrame:
+    return db.query(
+        """
+        SELECT w.id, w.name, w.day, w.started_at, w.finished_at, w.notes,
+               COALESCE(SUM(CASE WHEN s.warmup = 0 THEN s.weight_kg * s.reps END), 0) AS volume,
+               COUNT(CASE WHEN s.warmup = 0 THEN s.id END) AS n_sets
+        FROM workouts w LEFT JOIN sets s ON s.workout_id = w.id
+        WHERE w.finished_at IS NOT NULL
+        GROUP BY w.id, w.name, w.day, w.started_at, w.finished_at, w.notes
+        ORDER BY w.started_at DESC, w.id DESC LIMIT :n
+        """,
+        n=limit,
+    )
+
+
+def sets_frame(include_active: bool = False) -> pd.DataFrame:
+    """Every working set with exercise + workout info (finished workouts unless include_active)."""
+    where = "" if include_active else "AND w.finished_at IS NOT NULL"
+    df = db.query(
+        f"""
+        SELECT s.id AS set_id, s.workout_id, s.set_no, s.exercise_id, s.weight_kg, s.reps,
+               e.name, e.muscle, w.day, w.started_at, w.name AS workout_name
+        FROM sets s JOIN exercises e ON e.id = s.exercise_id JOIN workouts w ON w.id = s.workout_id
+        WHERE s.warmup = 0 {where} ORDER BY w.started_at, s.id
+        """
+    )
+    df["day"] = pd.to_datetime(df["day"])
+    return df
+
+
+def workout_prs(workout_id: int) -> list[dict]:
+    frame = sets_frame(include_active=True)
+    cur = frame[frame["workout_id"] == workout_id]
+    started = db.query("SELECT started_at FROM workouts WHERE id = :id", id=workout_id)["started_at"].iloc[0]
+    earlier = (frame["started_at"] < started) | ((frame["started_at"] == started) & (frame["workout_id"] < workout_id))
+    prev = frame[(frame["workout_id"] != workout_id) & earlier]
+    return training.detect_prs(cur, prev)
+
+
+# --------------------------------------------------------------------------- #
+# Body log
+# --------------------------------------------------------------------------- #
+
+
+def body_frame() -> pd.DataFrame:
+    df = db.query("SELECT id, day, weight_kg, bf_pct, bf_method, sites, calories, notes FROM body_log ORDER BY day")
+    df["day"] = pd.to_datetime(df["day"])
+    return df
+
+
+def save_body_entry(
+    day: date, weight_kg: float, bf_pct: float | None = None, bf_method: str | None = None,
+    sites: dict | None = None, calories: float | None = None, notes: str = "",
+) -> None:
+    with db.engine().begin() as conn:
+        conn.execute(db.text("DELETE FROM body_log WHERE day = :d"), {"d": day.isoformat()})
+        conn.execute(
+            db.insert(db.body_log).values(
+                day=day.isoformat(), weight_kg=float(weight_kg), bf_pct=bf_pct, bf_method=bf_method,
+                sites=json.dumps(sites) if sites else None, calories=calories, notes=notes,
+            )
+        )
+
+
+def update_body_entry(entry_id: int, weight_kg: float, bf_pct: float | None, calories: float | None, notes: str) -> None:
+    db.execute(
+        "UPDATE body_log SET weight_kg=:w, bf_pct=:b, calories=:c, notes=:n WHERE id=:id",
+        w=float(weight_kg), b=bf_pct, c=calories, n=notes, id=entry_id,
+    )
+
+
+def delete_body_entries(ids: list[int]) -> None:
+    if ids:
+        db.execute("DELETE FROM body_log WHERE id IN :ids", ids=[int(i) for i in ids])
+
+
+def export_tables() -> dict[str, pd.DataFrame]:
+    return {
+        "exercises": db.query("SELECT * FROM exercises"),
+        "routines": db.query("SELECT * FROM routines"),
+        "routine_exercises": db.query("SELECT * FROM routine_exercises"),
+        "workouts": db.query("SELECT * FROM workouts"),
+        "workout_exercises": db.query("SELECT * FROM workout_exercises"),
+        "sets": db.query("SELECT * FROM sets"),
+        "body_log": db.query("SELECT * FROM body_log"),
+        "settings": db.query("SELECT * FROM settings"),
+    }

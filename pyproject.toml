@@ -1,0 +1,16 @@
+[project]
+name = "onemorep"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=3.1.2",
+    "psycopg2-binary>=2.9.13",
+    "sqlalchemy>=2.1.10",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ty>=1.4.0",
+]

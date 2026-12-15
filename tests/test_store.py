@@ -1,0 +1,92 @@
+from datetime import date
+
+import pytest
+
+from plusone import seed, store
+
+
+def test_seed_templates_reference_real_exercises(tmp_db):
+    names = set(store.list_exercises()["name"])
+    for tpl in seed.TEMPLATES.values():
+        for rows in tpl["routines"].values():
+            for ex, *_ in rows:
+                assert ex in names, ex
+
+
+def test_settings_roundtrip(tmp_db):
+    s = store.get_settings()
+    assert s["units"] == "kg" and s["carb_cycle"] is False and not store.profile_complete(s)
+    store.set_settings(units="lb", goal_bf=14.5, carb_cycle=True, sex="male", birthdate="1995-01-01", height_cm=180.0)
+    s = store.get_settings()
+    assert s["units"] == "lb" and s["goal_bf"] == 14.5 and s["carb_cycle"] is True and store.profile_complete(s)
+
+
+def test_routine_crud_and_ordering(tmp_db):
+    a = store.create_routine("A")
+    b = store.create_routine("B")
+    assert list(store.list_routines()["name"]) == ["A", "B"]
+    store.move_routine(b, -1)
+    assert list(store.list_routines()["name"]) == ["B", "A"]
+    ex = store.list_exercises()
+    e1, e2, e3 = (int(i) for i in ex["id"].head(3))
+    r1 = store.add_to_routine(a, e1)
+    r2 = store.add_to_routine(a, e2)
+    r3 = store.add_to_routine(a, e3)
+    store.move_routine_exercise(r3, a, -1)
+    assert list(store.routine_exercises(a)["id"]) == [r1, r3, r2]
+    store.update_routine_exercise(r1, 5, 3, 5, 180)
+    row = store.routine_exercises(a).set_index("id").loc[r1]
+    assert (row.sets, row.rep_min, row.rep_max, row.rest_sec) == (5, 3, 5, 180)
+    with pytest.raises(ValueError):
+        store.update_routine_exercise(r1, 3, 10, 5, 60)
+    copy = store.duplicate_routine(a)
+    assert len(store.routine_exercises(copy)) == 3
+    store.delete_routine(a)
+    assert a not in list(store.list_routines()["id"])
+
+
+def test_custom_exercise_rejects_duplicates(tmp_db):
+    store.add_exercise("Zercher Squat", "Quads", "Barbell", 2.5)
+    with pytest.raises(ValueError):
+        store.add_exercise("zercher squat", "Quads", "Barbell", 2.5)
+
+
+def test_full_workout_flow_and_progression(tmp_db):
+    ids = store.apply_template("Full body (3 days)")
+    rid = ids[0]
+    wid = store.start_workout(rid, date(2025, 1, 6))
+    assert store.active_workout()["id"] == wid
+    wes = store.workout_exercises(wid)
+    assert len(wes) == len(store.routine_exercises(rid))
+    first = wes.iloc[0]
+    for reps in (8, 8, 7):
+        store.log_set(wid, int(first["id"]), int(first["exercise_id"]), 100.0, reps, False)
+    store.log_set(wid, int(first["id"]), int(first["exercise_id"]), 60.0, 10, True)  # warm-up
+    store.undo_last_set(int(first["id"]))  # undo the warm-up
+    assert len(store.workout_sets(wid)) == 3
+    store.finish_workout(wid, "felt good")
+    assert store.active_workout() is None
+
+    # second session: last-session lookup feeds progression
+    wid2 = store.start_workout(rid, date(2025, 1, 8))
+    last = store.last_sessions(wes["exercise_id"].astype(int).tolist(), wid2)
+    assert last[int(first["exercise_id"])]["sets"] == [(100.0, 8), (100.0, 8), (100.0, 7)]
+    we2 = store.workout_exercises(wid2).iloc[0]
+    store.log_set(wid2, int(we2["id"]), int(we2["exercise_id"]), 100.0, 10, False)
+    prs = store.workout_prs(wid2)
+    assert prs and prs[0]["kind"] == "Est. 1RM"
+    assert store.next_routine_id() == ids[1]  # after finishing the first routine, the next is up
+
+    frame = store.sets_frame()
+    assert len(frame) == 3  # only finished workouts by default
+    store.discard_workout(wid2)
+    assert store.active_workout() is None
+
+
+def test_body_log_upsert(tmp_db):
+    store.save_body_entry(date(2025, 1, 1), 85.0, calories=2500)
+    store.save_body_entry(date(2025, 1, 1), 84.5, 18.2, "jp7", {"chest": 10})
+    log = store.body_frame()
+    assert len(log) == 1 and log["weight_kg"].iloc[0] == 84.5 and log["bf_pct"].iloc[0] == 18.2
+    store.delete_body_entries([int(log["id"].iloc[0])])
+    assert store.body_frame().empty

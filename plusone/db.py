@@ -1,0 +1,186 @@
+"""Database layer: SQLAlchemy Core on SQLite (default) or Postgres (DATABASE_URL / secrets)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+from sqlalchemy import (
+    Column,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    bindparam,
+    create_engine,
+    event,
+    insert,
+    text,
+)
+from sqlalchemy.engine import Engine
+
+from plusone import seed
+
+DEFAULT_SQLITE = Path(__file__).resolve().parent.parent / "data" / "plusone.db"
+
+metadata = MetaData()
+
+exercises = Table(
+    "exercises", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(120), nullable=False, unique=True),
+    Column("muscle", String(40), nullable=False),
+    Column("equipment", String(40), nullable=False),
+    Column("increment_kg", Float, nullable=False, default=2.5),
+    Column("is_custom", Integer, nullable=False, default=0),
+)
+routines = Table(
+    "routines", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(120), nullable=False),
+    Column("position", Integer, nullable=False, default=0),
+)
+routine_exercises = Table(
+    "routine_exercises", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("routine_id", Integer, ForeignKey("routines.id", ondelete="CASCADE"), nullable=False),
+    Column("exercise_id", Integer, ForeignKey("exercises.id"), nullable=False),
+    Column("position", Integer, nullable=False, default=0),
+    Column("sets", Integer, nullable=False, default=3),
+    Column("rep_min", Integer, nullable=False, default=8),
+    Column("rep_max", Integer, nullable=False, default=12),
+    Column("rest_sec", Integer, nullable=False, default=90),
+)
+workouts = Table(
+    "workouts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("routine_id", Integer, nullable=True),
+    Column("name", String(120), nullable=False),
+    Column("day", String(10), nullable=False),  # local calendar day the workout started
+    Column("started_at", String(32), nullable=False),  # UTC ISO
+    Column("finished_at", String(32), nullable=True),
+    Column("notes", Text, nullable=False, default=""),
+)
+workout_exercises = Table(
+    "workout_exercises", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("workout_id", Integer, ForeignKey("workouts.id", ondelete="CASCADE"), nullable=False),
+    Column("exercise_id", Integer, ForeignKey("exercises.id"), nullable=False),
+    Column("position", Integer, nullable=False, default=0),
+    Column("sets", Integer, nullable=False, default=3),
+    Column("rep_min", Integer, nullable=False, default=8),
+    Column("rep_max", Integer, nullable=False, default=12),
+    Column("rest_sec", Integer, nullable=False, default=90),
+)
+sets = Table(
+    "sets", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("workout_id", Integer, ForeignKey("workouts.id", ondelete="CASCADE"), nullable=False),
+    Column("workout_exercise_id", Integer, ForeignKey("workout_exercises.id", ondelete="CASCADE"), nullable=False),
+    Column("exercise_id", Integer, ForeignKey("exercises.id"), nullable=False),
+    Column("set_no", Integer, nullable=False),
+    Column("weight_kg", Float, nullable=False),
+    Column("reps", Integer, nullable=False),
+    Column("warmup", Integer, nullable=False, default=0),
+    Column("created_at", String(32), nullable=False),
+)
+body_log = Table(
+    "body_log", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("day", String(10), nullable=False, unique=True),
+    Column("weight_kg", Float, nullable=False),
+    Column("bf_pct", Float, nullable=True),
+    Column("bf_method", String(20), nullable=True),
+    Column("sites", Text, nullable=True),  # JSON of skinfold mm
+    Column("calories", Float, nullable=True),
+    Column("notes", Text, nullable=False, default=""),
+)
+settings = Table(
+    "settings", metadata,
+    Column("key", String(60), primary_key=True),
+    Column("value", Text, nullable=False),
+)
+
+
+def database_url() -> str:
+    """Env var DATABASE_URL, then Streamlit secret ``database_url``, else a local SQLite file."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        try:
+            url = st.secrets.get("database_url")
+        except Exception:  # no secrets file configured
+            url = None
+    if not url:
+        return f"sqlite:///{DEFAULT_SQLITE}"
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg2://" + url.removeprefix("postgres://")
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg2://" + url.removeprefix("postgresql://")
+    return url
+
+
+def backend_name() -> str:
+    return "SQLite (local file)" if database_url().startswith("sqlite") else "Postgres"
+
+
+@st.cache_resource(show_spinner=False)
+def engine() -> Engine:
+    url = database_url()
+    if url.startswith("sqlite"):
+        Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+        eng = create_engine(url, connect_args={"check_same_thread": False})
+
+        @event.listens_for(eng, "connect")
+        def _pragmas(dbapi_conn, _):  # pragma: no cover - driver hook
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.close()
+    else:
+        eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
+    metadata.create_all(eng)
+    _seed_exercises(eng)
+    return eng
+
+
+def _seed_exercises(eng: Engine) -> None:
+    with eng.begin() as conn:
+        n = conn.execute(text("SELECT COUNT(*) FROM exercises")).scalar_one()
+        if n:
+            return
+        conn.execute(
+            insert(exercises),
+            [
+                {"name": n_, "muscle": m, "equipment": e, "increment_kg": inc, "is_custom": 0}
+                for n_, m, e, inc in seed.EXERCISES
+            ],
+        )
+
+
+def _stmt(sql: str, params: dict):
+    stmt = text(sql)
+    lists = [bindparam(k, expanding=True) for k, v in params.items() if isinstance(v, (list, tuple))]
+    return stmt.bindparams(*lists) if lists else stmt
+
+
+def query(sql: str, **params) -> pd.DataFrame:
+    with engine().connect() as conn:
+        return pd.read_sql_query(_stmt(sql, params), conn, params=params or None)
+
+
+def execute(sql: str, **params) -> None:
+    with engine().begin() as conn:
+        conn.execute(_stmt(sql, params), params)
+
+
+def insert_row(table: Table, **values) -> int:
+    with engine().begin() as conn:
+        result = conn.execute(insert(table).values(**values))
+        pk = result.inserted_primary_key
+        assert pk is not None
+        return int(pk[0])
