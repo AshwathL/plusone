@@ -1,4 +1,4 @@
-"""Database layer: SQLAlchemy Core on SQLite (default) or Postgres (DATABASE_URL / secrets)."""
+"""Database layer: SQLAlchemy Core on a local SQLite file (any other SQLAlchemy URL via DATABASE_URL)."""
 
 from __future__ import annotations
 
@@ -108,7 +108,10 @@ settings = Table(
 
 
 def database_url() -> str:
-    """Env var DATABASE_URL, then Streamlit secret ``database_url``, else a local SQLite file."""
+    """Env var DATABASE_URL, then Streamlit secret ``database_url``, else a local SQLite file.
+
+    Any other database needs its own driver installed (``uv add <driver>``); only SQLite is tested.
+    """
     url = os.environ.get("DATABASE_URL")
     if not url:
         try:
@@ -117,15 +120,11 @@ def database_url() -> str:
             url = None
     if not url:
         return f"sqlite:///{DEFAULT_SQLITE}"
-    if url.startswith("postgres://"):
-        url = "postgresql+psycopg2://" + url.removeprefix("postgres://")
-    elif url.startswith("postgresql://"):
-        url = "postgresql+psycopg2://" + url.removeprefix("postgresql://")
     return url
 
 
 def backend_name() -> str:
-    return "SQLite (local file)" if database_url().startswith("sqlite") else "Postgres"
+    return "SQLite (local file)" if database_url().startswith("sqlite") else "an external database"
 
 
 @st.cache_resource(show_spinner=False)

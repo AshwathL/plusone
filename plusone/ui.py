@@ -1,16 +1,17 @@
-"""Shared Streamlit helpers: units, local date, passcode gate, profile dialog."""
+"""Shared Streamlit helpers: units, local date, login gate, profile dialog."""
 
 from __future__ import annotations
 
 import hmac
 import os
+import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from plusone import calc, store
+from plusone import auth, calc, store
 
 KG_PER_LB = 0.45359237
 
@@ -59,31 +60,90 @@ def fmt_day(d) -> str:
     return d.strftime("%a %d %b") if hasattr(d, "strftime") else str(d)
 
 
-def _passcode() -> str | None:
-    code = os.environ.get("PLUSONE_PASSCODE")
-    if code:
-        return code
+def _config(secret_name: str, env_name: str) -> str | None:
+    value = os.environ.get(env_name)
+    if value:
+        return value
     try:
-        return st.secrets.get("passcode")
-    except Exception:
+        found = st.secrets.get(secret_name)
+    except Exception:  # no secrets file configured
         return None
+    return str(found) if found else None
+
+
+def auth_configured() -> bool:
+    return bool(_config("auth_username", "PLUSONE_USERNAME") and _config("auth_password_hash", "PLUSONE_PASSWORD_HASH"))
+
+
+@st.cache_resource
+def _limiter() -> auth.LoginLimiter:
+    return auth.LoginLimiter()
+
+
+def _cookie_js(token: str | None) -> str:
+    """Script that stores (or, with None, clears) the signed session cookie in the browser."""
+    value, age = (token, auth.SESSION_SECONDS) if token else ("", 0)
+    assert all(c.isalnum() or c in ".-_" for c in value)  # tokens are digits, '.', hex
+    return (
+        f"<script>document.cookie = '{auth.COOKIE_NAME}={value}; max-age={age}; path=/; SameSite=Lax'"
+        " + (location.protocol === 'https:' ? '; Secure' : '');</script>"
+    )
+
+
+def sign_out() -> None:
+    st.session_state.auth_exp = 0
+    st.session_state.logged_out = True  # ignore the still-present cookie until the page reloads
+    st.session_state.pending_cookie = ""
 
 
 def gate() -> None:
-    """Optional lightweight passcode: active only if PLUSONE_PASSCODE / secrets['passcode'] is set."""
-    code = _passcode()
-    if not code or st.session_state.get("authed"):
+    """Username + password login that stays valid for 6 hours (also across page reloads).
+
+    Active only when ``auth_username`` and ``auth_password_hash`` are configured (secrets or env vars).
+    """
+    username = _config("auth_username", "PLUSONE_USERNAME")
+    stored_hash = _config("auth_password_hash", "PLUSONE_PASSWORD_HASH")
+    if not username or not stored_hash:
         return
+    key = auth.signing_key(stored_hash, _config("auth_secret", "PLUSONE_AUTH_SECRET"))
+    state = st.session_state
+
+    pending = state.pop("pending_cookie", None)  # "" means clear the cookie, a token means set it
+    if pending is not None:
+        st.html(_cookie_js(pending or None), unsafe_allow_javascript=True)
+
+    if state.get("auth_exp", 0) > time.time():
+        return
+    if not state.get("logged_out"):
+        exp = auth.verify_token(st.context.cookies.get(auth.COOKIE_NAME), username, key)
+        if exp:
+            state.auth_exp = exp
+            return
+
     st.logo("assets/logo.svg", icon_image="assets/icon.svg")
     st.title("PlusOne", icon=":material/lock:")
+    st.caption("Sign in to continue. You'll stay signed in for 6 hours.")
+    limiter = _limiter()
+    locked = limiter.locked_for()
     with st.form("login", border=False):
-        entered = st.text_input("Passcode", type="password")
-        ok = st.form_submit_button("Unlock", type="primary", icon=":material/lock_open:")
-    if ok:
-        if hmac.compare_digest(entered.encode(), str(code).encode()):
-            st.session_state.authed = True
+        entered_user = st.text_input("Username", autocomplete="username", key="login_user")
+        entered_pass = st.text_input("Password", type="password", autocomplete="current-password", key="login_pass")
+        submitted = st.form_submit_button("Sign in", type="primary", icon=":material/login:", width="stretch", disabled=locked > 0)
+    if locked:
+        st.error(f"Too many attempts. Try again in {locked // 60 + 1} min.", icon=":material/timer:")
+    elif submitted:
+        # Always run the password hash so timing doesn't reveal whether the username was right.
+        pass_ok = auth.verify_password(entered_pass, stored_hash)
+        user_ok = hmac.compare_digest(entered_user.encode(), username.encode())
+        if pass_ok and user_ok:
+            limiter.reset()
+            token = auth.make_token(username, key)
+            state.auth_exp = auth.verify_token(token, username, key)
+            state.logged_out = False
+            state.pending_cookie = token
             st.rerun()
-        st.error("That passcode isn't right.", icon=":material/error:")
+        limiter.record_failure()
+        st.error("Wrong username or password.", icon=":material/error:")
     st.stop()
 
 

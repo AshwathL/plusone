@@ -436,6 +436,50 @@ def delete_body_entries(ids: list[int]) -> None:
         db.execute("DELETE FROM body_log WHERE id IN :ids", ids=[int(i) for i in ids])
 
 
+TABLE_ORDER = ["exercises", "routines", "routine_exercises", "workouts", "workout_exercises", "sets", "body_log", "settings"]
+
+
+def _py(value, column):
+    """CSV cell -> value suitable for the column type (NaN -> None, floats that are whole -> int)."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    kind = column.type.python_type
+    if kind is int:
+        return int(float(value))
+    if kind is float:
+        return float(value)
+    return str(value)
+
+
+def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
+    """Replace everything with a complete backup made by ``export_tables`` (all 8 tables required).
+
+    All-or-nothing: runs in one transaction, so a bad file leaves your data untouched.
+    Returns row counts per table.
+    """
+    missing = [f"{name}.csv" for name in TABLE_ORDER if name not in tables]
+    if missing:
+        raise ValueError("This doesn't look like a complete PlusOne backup (missing " + ", ".join(missing) + ").")
+    present = list(TABLE_ORDER)
+    prepared: dict[str, list[dict]] = {}
+    for name in present:
+        table = db.metadata.tables[name]
+        frame = tables[name]
+        extra = set(frame.columns) - set(table.columns.keys())
+        if extra:
+            raise ValueError(f"{name}.csv has unexpected columns: {', '.join(sorted(extra))}")
+        prepared[name] = [
+            {col: _py(row[col], table.columns[col]) for col in frame.columns} for row in frame.to_dict("records")
+        ]
+    with db.engine().begin() as conn:
+        for name in reversed(present):
+            conn.execute(db.metadata.tables[name].delete())
+        for name in present:
+            if prepared[name]:
+                conn.execute(db.insert(db.metadata.tables[name]), prepared[name])
+    return {name: len(rows) for name, rows in prepared.items()}
+
+
 def export_tables() -> dict[str, pd.DataFrame]:
     return {
         "exercises": db.query("SELECT * FROM exercises"),

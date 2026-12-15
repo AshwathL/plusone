@@ -127,7 +127,7 @@ else:
     routines = store.list_routines()
     if routines.empty:
         st.markdown("#### Pick a starter plan")
-        st.caption("You can change every exercise, set and rep range afterwards on the Routines page.")
+        st.caption("You can change every exercise, set and rep range afterwards on the Routines page. Restoring a backup? Use Settings → Restore.")
         for name, tpl in seed.TEMPLATES.items():
             with st.container(border=True):
                 st.markdown(f"**{name}**")

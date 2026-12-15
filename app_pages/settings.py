@@ -1,6 +1,7 @@
 import io
 import zipfile
 
+import pandas as pd
 import streamlit as st
 
 from plusone import db, store, ui
@@ -26,6 +27,17 @@ st.number_input(
 if st.button("Edit profile and activity", icon=":material/person:"):
     ui.profile_dialog()
 
+if ui.auth_configured():
+    st.markdown("#### Account")
+    st.caption("You're signed in. Sessions last 6 hours, then ask for your password again.")
+    st.button("Sign out", icon=":material/logout:", on_click=ui.sign_out)
+else:
+    st.warning(
+        "Anyone with the link can open this app. Set `auth_username` and `auth_password_hash` in your secrets "
+        "(see the README) before sharing the URL.",
+        icon=":material/lock_open:", title="Login is off",
+    )
+
 st.markdown("#### Your data")
 tables = store.export_tables()
 buffer = io.BytesIO()
@@ -42,10 +54,27 @@ st.caption(f"{n_sets:,} sets and {n_days:,} body entries stored in {db.backend_n
 
 if db.backend_name().startswith("SQLite"):
     st.info(
-        "Your data lives in a file on the machine running the app. If you host PlusOne on a service with a temporary disk "
-        "(like Streamlit Community Cloud), point it at a Postgres database so nothing is lost on restart. See the README.",
+        "Your data lives in a file next to the app. On a host with a temporary disk (such as Streamlit Community Cloud) "
+        "that file is wiped whenever the app restarts or redeploys, so download a backup after each workout week "
+        "and restore it below if that ever happens.",
         icon=":material/storage:", title="Where is my data?",
     )
+
+MAX_BACKUP_BYTES = 25 * 1024 * 1024
+upload = st.file_uploader("Restore from a backup (.zip)", type="zip", key="restore_file", help="Use a file made by the download button above.")
+if upload is not None:
+    st.warning("Restoring replaces everything currently stored with the contents of this backup.", icon=":material/warning:")
+    if st.button("Replace my data with this backup", type="primary", icon=":material/restore:"):
+        try:
+            if upload.size > MAX_BACKUP_BYTES:
+                raise ValueError("That file is too large to be a PlusOne backup.")
+            with zipfile.ZipFile(upload) as zf:
+                found = {n.removesuffix(".csv"): pd.read_csv(zf.open(n)) for n in zf.namelist() if n in {f"{t}.csv" for t in store.TABLE_ORDER}}
+            counts = store.import_tables(found)
+        except (ValueError, zipfile.BadZipFile) as e:
+            st.error(f"Couldn't restore: {e}", icon=":material/error:")
+        else:
+            st.success(f"Restored {counts.get('sets', 0):,} sets and {counts.get('body_log', 0):,} body entries.", icon=":material/check_circle:")
 
 st.markdown("#### About")
 st.caption("PlusOne · progressive overload, body composition and macros in one place.")
