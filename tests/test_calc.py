@@ -174,3 +174,30 @@ def test_latest_composition_estimates_when_stale():
     assert comp is not None and comp.estimated and comp.age_days == 31
     assert comp.bf_pct < 20  # lean mass held, fat lost
     assert comp.lean_kg == pytest.approx(72, abs=0.5)
+
+
+def test_custom_split_25_25_50_at_maintenance():
+    t = calc.plan_macros("maintain", 2600, 80.0, 16.0, protein_pct=25, fat_pct=25)
+    assert t.kcal == 2600
+    assert t.protein_g == 162 or t.protein_g == 163  # 2600 * 25% / 4 = 162.5
+    assert abs(t.fat_g - 72) <= 1  # 2600 * 25% / 9
+    assert abs(t.carb_g - 325) <= 1  # 2600 * 50% / 4
+    assert abs(t.protein_g * 4 + t.carb_g * 4 + t.fat_g * 9 - 2600) <= 10
+    assert not t.notes  # 2.0 g/kg protein, 0.9 g/kg fat: nothing to warn about
+
+
+def test_custom_split_warns_when_protein_low_or_fat_low():
+    low = calc.plan_macros("maintain", 2000, 90.0, 20.0, protein_pct=15, fat_pct=25)
+    assert any("under the ~1.6 g/kg" in n for n in low.notes)
+    cut_low = calc.plan_macros("cut", 2800, 90.0, 20.0, protein_pct=15, fat_pct=25)
+    assert any("In a deficit" in n for n in cut_low.notes)
+    high = calc.plan_macros("maintain", 3500, 70.0, 12.0, protein_pct=40, fat_pct=20)
+    assert any("no clear extra benefit" in n for n in high.notes)
+    lowfat = calc.plan_macros("maintain", 2000, 100.0, 15.0, protein_pct=25, fat_pct=15)
+    assert any("Fat is under" in n for n in lowfat.notes)
+
+
+def test_default_mode_unchanged_by_split_option():
+    assert calc.plan_macros("cut", 2600, 80.0, 20.0, "standard", 25.0, 1700.0) == calc.plan_macros(
+        "cut", 2600, 80.0, 20.0, "standard", 25.0, 1700.0, protein_pct=None
+    )

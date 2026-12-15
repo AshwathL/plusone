@@ -243,6 +243,10 @@ PHASES = {"cut": "Cut", "maintain": "Maintain", "bulk": "Lean bulk"}
 PACES = {"gentle": "Gentle", "standard": "Standard", "fast": "Fast"}
 
 
+PROTEIN_LOW_G_PER_KG = 1.6
+PROTEIN_HIGH_G_PER_KG = 2.2
+
+
 @dataclass
 class Targets:
     phase: str
@@ -280,7 +284,13 @@ def plan_macros(
     pace: str = "standard",
     fat_pct: float = 25.0,
     bmr: float | None = None,
+    protein_pct: float | None = None,
 ) -> Targets:
+    """Calories + macros for a phase.
+
+    By default protein is set from the evidence (g/kg of lean mass or bodyweight). Pass ``protein_pct`` to use a
+    custom split instead: protein and fat take that % of calories and carbs fill the rest.
+    """
     notes: list[str] = []
     lbm = lean_mass(weight_kg, bf_pct) if bf_pct is not None else None
 
@@ -320,6 +330,27 @@ def plan_macros(
         adjustment = 0.0
         rate_signed = 0.0
         protein = 2.0 * weight_kg
+
+    if protein_pct is not None:
+        protein = kcal * protein_pct / 100 / 4
+        fat = kcal * fat_pct / 100 / 9
+        carbs = (kcal - protein * 4 - fat * 9) / 4
+        if protein / weight_kg < PROTEIN_LOW_G_PER_KG:
+            msg = f"Protein is {protein / weight_kg:.1f} g/kg ({protein / weight_kg / 2.2046:.2f} g/lb), under the ~1.6 g/kg (0.7 g/lb) most studies find useful for keeping and building muscle."
+            if phase == "cut":
+                msg += " In a deficit it matters even more; consider a higher protein share."
+            notes.append(msg)
+        elif protein / weight_kg > PROTEIN_HIGH_G_PER_KG:
+            notes.append(f"Protein is {protein / weight_kg:.1f} g/kg; above ~2.2 g/kg (1 g/lb) there's no clear extra benefit, so those calories could go to carbs.")
+        if fat < 0.6 * weight_kg:
+            notes.append("Fat is under ~0.6 g/kg, which can affect hormones and vitamin absorption; consider a higher fat share.")
+        if carbs < 0:
+            carbs = 0.0
+            notes.append("Protein and fat shares add up to more than 100% of calories.")
+        return Targets(
+            phase=phase, kcal=round(kcal), protein_g=round(protein), fat_g=round(fat), carb_g=round(carbs),
+            tdee=round(tdee), adjustment_kcal=round(adjustment), rate_pct_week=round(rate_signed, 2), notes=notes,
+        )
 
     fat = max(kcal * fat_pct / 100 / 9, 0.6 * weight_kg)
     carbs = (kcal - protein * 4 - fat * 9) / 4

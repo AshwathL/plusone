@@ -143,3 +143,21 @@ def test_picker_reuses_existing_and_creates_typed_exercises(tmp_db):
     assert not picker.is_ready("t")
     with pytest.raises(ValueError):
         picker.resolve("t", units)
+
+
+def test_plan_custom_split_sliders_drive_macros(tmp_db):
+    _profile()
+    store.save_body_entry(date.today(), 80.0, 16.0, "manual", None, None)
+    at = goto(new_app(), "plan")
+    at.segmented_control(key="phase_w").set_value("maintain").run()
+    at.segmented_control(key="mode_w").set_value("split").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.slider(key="ppct_w").value == 25 and at.slider(key="fpct_w").value == 25  # 25/25/50 by default
+    kcal = int(next(m for m in at.metric if m.label == "Calories per day").value.replace(",", "").split()[0])
+    grams = {m.label: int(m.value.split()[0]) for m in at.metric if m.label in ("Protein", "Carbs", "Fat")}
+    assert abs(grams["Protein"] - kcal * 0.25 / 4) <= 1 and abs(grams["Carbs"] - kcal * 0.5 / 4) <= 1 and abs(grams["Fat"] - kcal * 0.25 / 9) <= 1
+    at.slider(key="ppct_w").set_value(30).run()  # more protein -> fewer carbs
+    assert not at.exception, [e.value for e in at.exception]
+    assert int(next(m for m in at.metric if m.label == "Protein").value.split()[0]) > grams["Protein"]
+    assert int(next(m for m in at.metric if m.label == "Carbs").value.split()[0]) < grams["Carbs"]
+    assert store.get_settings()["protein_pct"] == 30.0 and store.get_settings()["macro_mode"] == "split"

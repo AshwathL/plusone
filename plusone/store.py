@@ -26,6 +26,8 @@ DEFAULTS: dict[str, object] = {
     "phase": "auto",
     "pace": "standard",
     "fat_pct": 25.0,
+    "macro_mode": "auto",
+    "protein_pct": 25.0,
     "carb_cycle": False,
     "bmr_method": "auto",
     "rest_default": 90,
@@ -346,18 +348,25 @@ def last_sessions(exercise_ids: list[int], exclude_workout_id: int) -> dict[int,
     return out
 
 
-def next_routine_id() -> int | None:
-    """The routine after the one you trained most recently (cycling in routine order)."""
+def routine_order() -> list[int]:
+    """Routine ids in the order to train them: the one after your last finished workout first, the rest following
+    in routine order, so the routine you just did ends up last."""
     routines = list_routines()
-    if routines.empty:
-        return None
+    ids = routines["id"].astype(int).tolist() if not routines.empty else []
+    if not ids:
+        return []
     last = db.query(
         "SELECT routine_id FROM workouts WHERE finished_at IS NOT NULL AND routine_id IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1"
     )
-    ids = routines["id"].astype(int).tolist()
     if last.empty or int(last["routine_id"].iloc[0]) not in ids:
-        return ids[0]
-    return ids[(ids.index(int(last["routine_id"].iloc[0])) + 1) % len(ids)]
+        return ids
+    start = (ids.index(int(last["routine_id"].iloc[0])) + 1) % len(ids)
+    return ids[start:] + ids[:start]
+
+
+def next_routine_id() -> int | None:
+    order = routine_order()
+    return order[0] if order else None
 
 
 def recent_workouts(limit: int = 20) -> pd.DataFrame:

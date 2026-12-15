@@ -137,9 +137,7 @@ else:
                 st.button("Use this plan", key=f"tpl_{name}", icon=":material/add:", on_click=use_template, args=(name,))
         st.button("Quick workout (no routine)", icon=":material/bolt:", type="tertiary", on_click=start, args=(None,))
     else:
-        next_id = store.next_routine_id()
-        assert next_id is not None  # routines exist in this branch
-        order = [next_id] + [int(i) for i in routines["id"] if int(i) != next_id]
+        order = store.routine_order()  # next one first; the one you just finished goes to the bottom
         by_id = routines.set_index("id")
         for i, rid in enumerate(order):
             ex = store.routine_exercises(int(rid))

@@ -124,3 +124,19 @@ def test_sync_adds_new_builtins_without_touching_custom_or_history(tmp_db):
     db.execute("UPDATE exercises SET name = 'Preacher Curl' WHERE name = 'Machine Preacher Curl'")
     assert db.sync_seed_exercises() == 0
     assert "Machine Preacher Curl" in set(store.list_exercises()["name"])
+
+
+def test_routine_order_rotates_and_finished_goes_last(tmp_db):
+    from datetime import date
+
+    ids = store.apply_template("Upper / Lower (4 days)")
+    assert store.routine_order() == ids and store.next_routine_id() == ids[0]
+    wid = store.start_workout(ids[0], date(2025, 1, 6))
+    store.finish_workout(wid, "")
+    assert store.routine_order() == [ids[1], ids[2], ids[3], ids[0]]  # A just done -> bottom
+    wid = store.start_workout(ids[2], date(2025, 1, 7))  # skipped ahead to C
+    store.finish_workout(wid, "")
+    assert store.routine_order() == [ids[3], ids[0], ids[1], ids[2]]
+    wid = store.start_workout(ids[3], date(2025, 1, 8))
+    store.discard_workout(wid)  # a discarded workout doesn't count
+    assert store.next_routine_id() == ids[3]

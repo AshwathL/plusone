@@ -125,8 +125,33 @@ st.segmented_control(
     on_change=persist, args=("pace", "pace_w"), help=pace_help[phase], disabled=phase == "maintain",
 )
 
+# --- macro split ------------------------------------------------------------ #
+mode_labels = {"auto": "Evidence-based", "split": "Custom split"}
+mode = st.segmented_control(
+    "Macro split", list(mode_labels), format_func=mode_labels.get, default=settings["macro_mode"], required=True, key="mode_w",
+    on_change=persist, args=("macro_mode", "mode_w"),
+    help="Evidence-based sets protein from your body size (higher while cutting) and fat at the share below. "
+    "Custom split lets you choose each macro as a % of calories; carbs get the rest.",
+)
+protein_pct = None
+if mode == "split":
+    pc1, pc2 = st.columns(2)
+    with pc1:
+        st.slider(
+            "Protein (% of calories)", 10, 40, int(settings["protein_pct"]), key="ppct_w",
+            on_change=persist, args=("protein_pct", "ppct_w", float),
+        )
+    with pc2:
+        st.slider(
+            "Fat (% of calories)", 15, 40, int(settings["fat_pct"]), key="fpct_w",
+            on_change=persist, args=("fat_pct", "fpct_w", float),
+        )
+    protein_pct = float(settings["protein_pct"])
+    carb_share = 100 - protein_pct - float(settings["fat_pct"])
+    st.caption(f"Carbs fill the rest: **{carb_share:g}%** of calories. Split: {protein_pct:g}% protein / {carb_share:g}% carbs / {float(settings['fat_pct']):g}% fat.")
+
 # --- targets ---------------------------------------------------------------- #
-targets = calc.plan_macros(phase, tdee, weight, bf, settings["pace"], float(settings["fat_pct"]), bmr)
+targets = calc.plan_macros(phase, tdee, weight, bf, settings["pace"], float(settings["fat_pct"]), bmr, protein_pct)
 
 with st.container(border=True):
     st.caption(f"{calc.PHASES[phase].upper()} · DAILY AVERAGE")
@@ -135,7 +160,7 @@ with st.container(border=True):
         delta=f"{targets.adjustment_kcal:+,} vs maintenance" if targets.adjustment_kcal else "maintenance",
     )
     with st.grid(3):
-        st.metric("Protein", f"{targets.protein_g} g", delta=f"{targets.protein_g / weight:.1f} g/kg", delta_color="off")
+        st.metric("Protein", f"{targets.protein_g} g", delta=f"{targets.protein_g / weight:.1f} g/kg · {targets.protein_g / weight / 2.2046:.2f} g/lb", delta_color="off")
         st.metric("Carbs", f"{targets.carb_g} g", delta=f"{targets.carb_g / weight:.1f} g/kg", delta_color="off")
         st.metric("Fat", f"{targets.fat_g} g", delta=f"{targets.fat_g / weight:.1f} g/kg", delta_color="off")
     weekly = targets.weekly_kcal
@@ -195,10 +220,11 @@ charts.donut(kcal_parts, alt="Share of daily calories from protein, carbohydrate
 
 # --- advanced --------------------------------------------------------------- #
 with st.expander("Advanced", icon=":material/tune:"):
-    st.number_input(
-        "Fat share of calories (%)", 15.0, 40.0, float(settings["fat_pct"]), step=1.0, key="fat_pct_w",
-        on_change=persist, args=("fat_pct", "fat_pct_w", float), help="15–30% is the researched range. Carbs fill what's left.",
-    )
+    if mode == "auto":
+        st.number_input(
+            "Fat share of calories (%)", 15.0, 40.0, float(settings["fat_pct"]), step=1.0, key="fat_pct_w",
+            on_change=persist, args=("fat_pct", "fat_pct_w", float), help="15–30% is the researched range. Carbs fill what's left.",
+        )
     bmr_labels = {"auto": "Auto (best available)", "cunningham": "Cunningham (needs body fat)", "katch": "Katch–McArdle (needs body fat)", "mifflin": "Mifflin–St Jeor"}
     st.selectbox("BMR equation", list(bmr_labels), index=list(bmr_labels).index(settings["bmr_method"]), format_func=bmr_labels.get, key="bmr_w", on_change=persist, args=("bmr_method", "bmr_w"))
     st.number_input("Bulk ceiling body fat (%)", 10.0, 30.0, float(settings["bulk_ceiling"]), step=0.5, key="ceil_w", on_change=persist, args=("bulk_ceiling", "ceil_w", float), help="A rule of thumb, not a study result: stop the bulk around here to keep the next cut short.")
