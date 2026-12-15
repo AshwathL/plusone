@@ -3,7 +3,7 @@
 Progressive-overload workout tracker + body-composition and macro planner, built with Streamlit and `uv`.
 
 - **Train**: start a routine, log sets (prefilled from last time), see "add weight" targets and a rest timer.
-- **Routines**: build, reorder and edit routines, exercises, set counts, rep ranges and weight jumps.
+- **Routines**: build, reorder and edit routines, exercises, set counts, rep ranges and weight jumps. The library has ~120 exercises (barbell, dumbbell, cable, machines incl. lat pulldown / iso-lateral / hack squat, Smith machine). Not in it? Type the name in the exercise box, pick a muscle and press add; it's saved for next time.
 - **Progress**: estimated 1RM trends, rep records, volume, sets per muscle, editable history.
 - **Body**: weight + skinfold caliper entry (Jackson–Pollock 7/3-site, Durnin–Womersley) → body fat, fat/lean mass, trend.
 - **Plan**: TDEE (estimated, or observed from your own data) and weekly calorie/macro targets for cut → lean bulk.

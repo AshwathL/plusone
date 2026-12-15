@@ -118,3 +118,28 @@ def test_progress_and_routines_with_history(tmp_db):
         assert not at.exception, [e.value for e in at.exception]
     at = goto(new_app(), "routines")
     assert not at.exception, [e.value for e in at.exception]
+
+
+def test_picker_reuses_existing_and_creates_typed_exercises(tmp_db):
+    import streamlit as st
+
+    from plusone import picker, ui
+
+    units = ui.Units("kg")
+    st.session_state.clear()
+    st.session_state["t_ex"] = "underhand lat pulldown"  # any casing finds the built-in
+    lib_before = len(store.list_exercises())
+    ex_id = picker.resolve("t", units)
+    assert len(store.list_exercises()) == lib_before
+    assert store.list_exercises().set_index("id").loc[ex_id, "name"] == "Underhand Lat Pulldown"
+
+    st.session_state.update({"t_ex": "  Landmine Press ", "t_muscle": "Shoulders", "t_equip": "Barbell", "t_step": 2.5})
+    new_id = picker.resolve("t", units)
+    row = store.list_exercises().set_index("id").loc[new_id]
+    assert (row["name"], row["muscle"], row["equipment"], row["is_custom"]) == ("Landmine Press", "Shoulders", "Barbell", 1)
+    assert picker.resolve("t", units) == new_id  # typing it again reuses it
+
+    picker.reset("t")
+    assert not picker.is_ready("t")
+    with pytest.raises(ValueError):
+        picker.resolve("t", units)

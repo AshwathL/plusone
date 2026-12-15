@@ -90,3 +90,37 @@ def test_body_log_upsert(tmp_db):
     assert len(log) == 1 and log["weight_kg"].iloc[0] == 84.5 and log["bf_pct"].iloc[0] == 18.2
     store.delete_body_entries([int(log["id"].iloc[0])])
     assert store.body_frame().empty
+
+
+def test_library_has_requested_machines_and_sync_is_idempotent(tmp_db):
+    from plusone import db, seed
+
+    names = {n for n, *_ in seed.EXERCISES}
+    for wanted in [
+        "Underhand Lat Pulldown", "Lat Pulldown Machine Row", "Iso-Lateral Incline Chest Press",
+        "Iso-Lateral Underhand Lat Pulldown", "Iso-Lateral Overhand Lat Pulldown", "Hack Squat Calf Raise",
+        "Reverse Hack Squat", "Smith Machine Close-Grip Bench Press", "EZ-Bar Preacher Curl", "Arnold Press",
+    ]:
+        assert wanted in names, wanted
+    assert len(names) == len(seed.EXERCISES)  # no duplicate names
+    lib = store.list_exercises()
+    assert set(lib["name"]) >= names
+    assert db.sync_seed_exercises() == 0  # nothing new the second time
+    assert {"Smith Machine"} <= set(lib["equipment"])
+
+
+def test_sync_adds_new_builtins_without_touching_custom_or_history(tmp_db):
+    from plusone import db
+
+    db.execute("DELETE FROM exercises WHERE name = 'Smith Machine Squat'")
+    mine = store.add_exercise("smith machine squat", "Quads", "Other", 5.0)  # same name as a built-in, different case
+    db.execute("DELETE FROM exercises WHERE name = 'Arnold Press'")
+    assert db.sync_seed_exercises() == 1  # Arnold Press restored; the clashing built-in is skipped
+    lib = store.list_exercises()
+    assert (lib["name"].str.lower() == "smith machine squat").sum() == 1
+    assert int(lib.loc[lib["name"].str.lower() == "smith machine squat", "id"].iloc[0]) == mine
+
+    # an old database that still has the previous name gets it renamed, not duplicated
+    db.execute("UPDATE exercises SET name = 'Preacher Curl' WHERE name = 'Machine Preacher Curl'")
+    assert db.sync_seed_exercises() == 0
+    assert "Machine Preacher Curl" in set(store.list_exercises()["name"])

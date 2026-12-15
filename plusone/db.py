@@ -143,22 +143,31 @@ def engine() -> Engine:
     else:
         eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
     metadata.create_all(eng)
-    _seed_exercises(eng)
+    sync_seed_exercises(eng)
     return eng
 
 
-def _seed_exercises(eng: Engine) -> None:
+def sync_seed_exercises(eng: Engine | None = None) -> int:
+    """Make sure every built-in exercise exists (and apply library renames). Safe to run repeatedly.
+
+    Your own exercises are never changed; a built-in whose name you already created yourself is skipped.
+    Returns how many exercises were added.
+    """
+    eng = eng or engine()
     with eng.begin() as conn:
-        n = conn.execute(text("SELECT COUNT(*) FROM exercises")).scalar_one()
-        if n:
-            return
-        conn.execute(
-            insert(exercises),
-            [
-                {"name": n_, "muscle": m, "equipment": e, "increment_kg": inc, "is_custom": 0}
-                for n_, m, e, inc in seed.EXERCISES
-            ],
-        )
+        existing = {str(r[0]).lower() for r in conn.execute(text("SELECT name FROM exercises"))}
+        for old, new in seed.RENAMES.items():
+            if old.lower() in existing and new.lower() not in existing:
+                conn.execute(text("UPDATE exercises SET name = :new WHERE name = :old AND is_custom = 0"), {"new": new, "old": old})
+                existing = (existing - {old.lower()}) | {new.lower()}
+        missing = [
+            {"name": n, "muscle": m, "equipment": e, "increment_kg": inc, "is_custom": 0}
+            for n, m, e, inc in seed.EXERCISES
+            if n.lower() not in existing
+        ]
+        if missing:
+            conn.execute(insert(exercises), missing)
+    return len(missing)
 
 
 def _stmt(sql: str, params: dict):

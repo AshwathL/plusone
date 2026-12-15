@@ -3,7 +3,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from plusone import seed, store, ui, workout_ui
+from plusone import picker, seed, store, ui, workout_ui
 
 settings = store.get_settings()
 units = ui.get_units(settings)
@@ -79,21 +79,22 @@ if active:
         workout_ui.exercise_card(wid, we, logged, history.get(int(we.exercise_id)), units)
 
     with st.popover("Add exercise", icon=":material/add:", width="stretch"):
-        lib = store.list_exercises()
-        choice = st.selectbox(
-            "Exercise", lib["id"].tolist(), index=None, placeholder="Search exercises…", key="adhoc_ex",
-            format_func=lambda i: f"{lib.set_index('id').loc[i, 'name']} · {lib.set_index('id').loc[i, 'muscle']}",
-        )
+        picker.render("adhoc", units)
         c1, c2 = st.columns(2, wrap=False)
         n_sets = c1.number_input("Sets", 1, 10, 3, key="adhoc_sets")
         rest = c2.number_input("Rest (s)", 0, 600, int(settings["rest_default"]), step=15, key="adhoc_rest")
         c3, c4 = st.columns(2, wrap=False)
         lo = c3.number_input("Min reps", 1, 50, 8, key="adhoc_lo")
         hi = c4.number_input("Max reps", 1, 50, 12, key="adhoc_hi")
-        if st.button("Add to workout", type="primary", icon=":material/add:", disabled=choice is None, width="stretch") and choice is not None:
-            store.add_workout_exercise(wid, int(choice), int(n_sets), int(lo), int(max(hi, lo)), int(rest))
-            st.session_state.pop("adhoc_ex", None)
-            st.rerun()
+        if st.button("Add to workout", type="primary", icon=":material/add:", disabled=not picker.is_ready("adhoc"), width="stretch"):
+            try:
+                ex_id = picker.resolve("adhoc", units)
+            except ValueError as e:
+                st.error(str(e), icon=":material/error:")
+            else:
+                store.add_workout_exercise(wid, ex_id, int(n_sets), int(lo), int(max(hi, lo)), int(rest))
+                picker.reset("adhoc")
+                st.rerun()
 
     st.text_area("Workout notes", key="wk_notes", placeholder="How did it feel? Anything to remember next time?")
     st.button("Finish workout", type="primary", icon=":material/flag:", width="stretch", on_click=finish, args=(wid,))

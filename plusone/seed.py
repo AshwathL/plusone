@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 MUSCLES = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Quads", "Hamstrings", "Glutes", "Calves", "Core", "Forearms"]
-EQUIPMENT = ["Barbell", "Dumbbell", "Machine", "Cable", "Bodyweight", "Other"]
+EQUIPMENT = ["Barbell", "Dumbbell", "Machine", "Smith Machine", "Cable", "Bodyweight", "Other"]
 
 # name, muscle, equipment, increment (kg)
 EXERCISES: list[tuple[str, str, str, float]] = [
@@ -41,7 +41,7 @@ EXERCISES: list[tuple[str, str, str, float]] = [
     ("Dumbbell Curl", "Biceps", "Dumbbell", 1.0),
     ("Incline Dumbbell Curl", "Biceps", "Dumbbell", 1.0),
     ("Hammer Curl", "Biceps", "Dumbbell", 1.0),
-    ("Preacher Curl", "Biceps", "Machine", 2.5),
+    ("Machine Preacher Curl", "Biceps", "Machine", 2.5),
     ("Cable Curl", "Biceps", "Cable", 2.5),
     # Triceps
     ("Triceps Pushdown", "Triceps", "Cable", 2.5),
@@ -77,7 +77,88 @@ EXERCISES: list[tuple[str, str, str, float]] = [
     # Forearms
     ("Wrist Curl", "Forearms", "Dumbbell", 1.0),
     ("Reverse Curl", "Forearms", "Barbell", 2.5),
+
+    # --- Lat pulldown machine (rows work on the same machine; underhand variations included) ---
+    ("Underhand Lat Pulldown", "Back", "Machine", 2.5),
+    ("Neutral-Grip Lat Pulldown", "Back", "Machine", 2.5),
+    ("Single-Arm Lat Pulldown", "Back", "Machine", 2.5),
+    ("Lat Pulldown Machine Row", "Back", "Machine", 2.5),
+    ("Underhand Lat Pulldown Machine Row", "Back", "Machine", 2.5),
+    # --- Iso-lateral machine: incline press on one side, unilateral pulldowns on the other ---
+    ("Iso-Lateral Incline Chest Press", "Chest", "Machine", 2.5),
+    ("Iso-Lateral Underhand Lat Pulldown", "Back", "Machine", 2.5),
+    ("Iso-Lateral Overhand Lat Pulldown", "Back", "Machine", 2.5),
+    # --- Hack squat machine: quads, plus glute / hamstring stances and calf raises ---
+    ("Reverse Hack Squat", "Glutes", "Machine", 5.0),
+    ("Hack Squat (High Foot Stance)", "Hamstrings", "Machine", 5.0),
+    ("Hack Squat Calf Raise", "Calves", "Machine", 5.0),
+    # --- Preacher curls ---
+    ("EZ-Bar Preacher Curl", "Biceps", "Barbell", 2.5),
+    ("Dumbbell Preacher Curl", "Biceps", "Dumbbell", 1.0),
+    # --- Smith machine: chest ---
+    ("Smith Machine Flat Bench Press", "Chest", "Smith Machine", 2.5),
+    ("Smith Machine Incline Bench Press", "Chest", "Smith Machine", 2.5),
+    ("Smith Machine Decline Bench Press", "Chest", "Smith Machine", 2.5),
+    # --- Smith machine: back ---
+    ("Smith Machine Bent-Over Row", "Back", "Smith Machine", 2.5),
+    ("Smith Machine Inverted Row", "Back", "Smith Machine", 2.5),
+    ("Smith Machine Rack Pull", "Back", "Smith Machine", 5.0),
+    ("Smith Machine Shrug", "Shoulders", "Smith Machine", 5.0),
+    # --- Smith machine: shoulders ---
+    ("Smith Machine Shoulder Press", "Shoulders", "Smith Machine", 2.5),
+    ("Smith Machine Upright Row", "Shoulders", "Smith Machine", 2.5),
+    # --- Smith machine: legs ---
+    ("Smith Machine Squat", "Quads", "Smith Machine", 2.5),
+    ("Smith Machine Front Squat", "Quads", "Smith Machine", 2.5),
+    ("Smith Machine Split Squat", "Quads", "Smith Machine", 2.5),
+    ("Smith Machine Bulgarian Split Squat", "Quads", "Smith Machine", 2.5),
+    ("Smith Machine Reverse Lunge", "Quads", "Smith Machine", 2.5),
+    ("Smith Machine Romanian Deadlift", "Hamstrings", "Smith Machine", 2.5),
+    ("Smith Machine Hip Thrust", "Glutes", "Smith Machine", 5.0),
+    ("Smith Machine Calf Raise", "Calves", "Smith Machine", 5.0),
+    # --- Smith machine: triceps ---
+    ("Smith Machine Close-Grip Bench Press", "Triceps", "Smith Machine", 2.5),
+    # --- Dumbbells: chest ---
+    ("Decline Dumbbell Press", "Chest", "Dumbbell", 2.0),
+    ("Dumbbell Fly", "Chest", "Dumbbell", 1.0),
+    ("Incline Dumbbell Fly", "Chest", "Dumbbell", 1.0),
+    ("Dumbbell Squeeze Press", "Chest", "Dumbbell", 2.0),
+    ("Dumbbell Floor Press", "Chest", "Dumbbell", 2.0),
+    # --- Dumbbells: back ---
+    ("Bent-Over Dumbbell Row", "Back", "Dumbbell", 2.0),
+    ("Chest-Supported Dumbbell Row", "Back", "Dumbbell", 2.0),
+    ("Dumbbell Pullover", "Back", "Dumbbell", 2.0),
+    ("Dumbbell Shrug", "Shoulders", "Dumbbell", 2.0),
+    # --- Dumbbells: shoulders ---
+    ("Standing Dumbbell Shoulder Press", "Shoulders", "Dumbbell", 2.0),
+    ("Arnold Press", "Shoulders", "Dumbbell", 2.0),
+    ("Dumbbell Front Raise", "Shoulders", "Dumbbell", 1.0),
+    ("Bent-Over Dumbbell Rear Delt Fly", "Shoulders", "Dumbbell", 1.0),
+    # --- Dumbbells: arms ---
+    ("Alternating Dumbbell Curl", "Biceps", "Dumbbell", 1.0),
+    ("Concentration Curl", "Biceps", "Dumbbell", 1.0),
+    ("Zottman Curl", "Biceps", "Dumbbell", 1.0),
+    ("Cross-Body Hammer Curl", "Biceps", "Dumbbell", 1.0),
+    ("Overhead Dumbbell Triceps Extension", "Triceps", "Dumbbell", 2.0),
+    ("Dumbbell Skull Crusher", "Triceps", "Dumbbell", 1.0),
+    ("Dumbbell Triceps Kickback", "Triceps", "Dumbbell", 1.0),
+    ("Close-Grip Dumbbell Press", "Triceps", "Dumbbell", 2.0),
+    ("Reverse Wrist Curl", "Forearms", "Dumbbell", 1.0),
+    # --- Dumbbells: legs, glutes, calves, core ---
+    ("Dumbbell Reverse Lunge", "Quads", "Dumbbell", 2.0),
+    ("Dumbbell Split Squat", "Quads", "Dumbbell", 2.0),
+    ("Dumbbell Step-Up", "Quads", "Dumbbell", 2.0),
+    ("Dumbbell Sumo Squat", "Quads", "Dumbbell", 2.0),
+    ("Dumbbell Romanian Deadlift", "Hamstrings", "Dumbbell", 2.0),
+    ("Single-Leg Dumbbell Romanian Deadlift", "Hamstrings", "Dumbbell", 2.0),
+    ("Dumbbell Hip Thrust", "Glutes", "Dumbbell", 2.0),
+    ("Dumbbell Standing Calf Raise", "Calves", "Dumbbell", 2.0),
+    ("Single-Leg Dumbbell Calf Raise", "Calves", "Dumbbell", 2.0),
+    ("Dumbbell Side Bend", "Core", "Dumbbell", 2.0),
 ]
+
+# Library names that were renamed for clarity; applied to existing databases on startup.
+RENAMES: dict[str, str] = {"Preacher Curl": "Machine Preacher Curl"}
 
 # (exercise, sets, rep_min, rep_max, rest_seconds)
 Row = tuple[str, int, int, int, int]

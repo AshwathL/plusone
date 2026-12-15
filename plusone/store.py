@@ -477,6 +477,7 @@ def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
         for name in present:
             if prepared[name]:
                 conn.execute(db.insert(db.metadata.tables[name]), prepared[name])
+    db.sync_seed_exercises()  # an older backup may predate newer built-in exercises
     return {name: len(rows) for name, rows in prepared.items()}
 
 
