@@ -11,6 +11,7 @@ import getpass
 import hashlib
 import hmac
 import secrets
+import sys
 import time
 
 ITERATIONS = 600_000
@@ -88,6 +89,13 @@ class LoginLimiter:
 
 
 def main() -> None:
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            "This needs a real terminal so you can type your password hidden.\n"
+            "Open PowerShell or Windows Terminal, then run:\n"
+            "  cd D:\\Temp-ash\\onemorep\n"
+            "  uv run python -m plusone.auth"
+        )
     print("PlusOne login setup. Nothing here is sent anywhere; paste the output into your secrets.\n")
     username = input("Username: ").strip()
     password = getpass.getpass("Password (hidden): ")
