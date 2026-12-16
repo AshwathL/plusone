@@ -24,7 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 
-from plusone import seed
+from plusone import foods_seed, seed
 
 DEFAULT_SQLITE = Path(__file__).resolve().parent.parent / "data" / "plusone.db"
 
@@ -107,6 +107,48 @@ settings = Table(
 )
 
 
+def _nutrients() -> list[Column]:
+    return [Column(n, Float, nullable=False, default=0.0) for n in ("kcal", "protein_g", "carb_g", "fat_g", "fibre_g", "chol_mg")]
+
+
+# Values on ``foods`` are per 100 g; values on ``food_log`` are totals for the amount eaten (a snapshot, so
+# editing a food later doesn't rewrite your history).
+foods = Table(
+    "foods", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(120), nullable=False, unique=True),
+    Column("category", String(40), nullable=False, default="My foods"),
+    *_nutrients(),
+    Column("serving_name", String(40), nullable=False, default="serving"),
+    Column("serving_g", Float, nullable=False, default=100.0),
+    Column("source", String(20), nullable=False, default="custom"),  # estimate | custom | recipe
+)
+recipe_items = Table(
+    "recipe_items", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("recipe_id", Integer, nullable=False),
+    Column("name", String(120), nullable=False),
+    Column("grams", Float, nullable=False),
+)
+food_log = Table(
+    "food_log", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("day", String(10), nullable=False, index=True),
+    Column("meal", String(20), nullable=False),
+    Column("name", String(120), nullable=False),
+    Column("grams", Float, nullable=False),
+    *_nutrients(),
+)
+day_log = Table(
+    "day_log", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("day", String(10), nullable=False, unique=True),
+    Column("water_ml", Integer, nullable=False, default=0),
+    Column("steps", Integer, nullable=False, default=0),
+    Column("complete", Integer, nullable=False, default=0),
+)
+
+
 def database_url() -> str:
     """Env var DATABASE_URL, then Streamlit secret ``database_url``, else a local SQLite file.
 
@@ -144,6 +186,7 @@ def engine() -> Engine:
         eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
     metadata.create_all(eng)
     sync_seed_exercises(eng)
+    sync_seed_foods(eng)
     return eng
 
 
@@ -167,6 +210,18 @@ def sync_seed_exercises(eng: Engine | None = None) -> int:
         ]
         if missing:
             conn.execute(insert(exercises), missing)
+    return len(missing)
+
+
+def sync_seed_foods(eng: Engine | None = None) -> int:
+    """Add any starter foods that are missing. Foods you added or edited are left alone."""
+    eng = eng or engine()
+    keys = ("name", "category", "kcal", "protein_g", "carb_g", "fat_g", "fibre_g", "chol_mg", "serving_name", "serving_g")
+    with eng.begin() as conn:
+        existing = {str(r[0]).lower() for r in conn.execute(text("SELECT name FROM foods"))}
+        missing = [dict(zip(keys, row, strict=True), source="estimate") for row in foods_seed.FOODS if row[0].lower() not in existing]
+        if missing:
+            conn.execute(insert(foods), missing)
     return len(missing)
 
 

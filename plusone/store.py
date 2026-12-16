@@ -445,7 +445,9 @@ def delete_body_entries(ids: list[int]) -> None:
         db.execute("DELETE FROM body_log WHERE id IN :ids", ids=[int(i) for i in ids])
 
 
-TABLE_ORDER = ["exercises", "routines", "routine_exercises", "workouts", "workout_exercises", "sets", "body_log", "settings"]
+CORE_TABLES = ["exercises", "routines", "routine_exercises", "workouts", "workout_exercises", "sets", "body_log", "settings"]
+FOOD_TABLES = ["foods", "recipe_items", "food_log", "day_log"]  # absent from backups made before food tracking
+TABLE_ORDER = CORE_TABLES + FOOD_TABLES
 
 
 def _py(value, column):
@@ -462,15 +464,16 @@ def _py(value, column):
 
 
 def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
-    """Replace everything with a complete backup made by ``export_tables`` (all 8 tables required).
+    """Replace your data with a backup made by ``export_tables``. All core tables are required; food tables are
+    replaced only if the backup has them.
 
     All-or-nothing: runs in one transaction, so a bad file leaves your data untouched.
     Returns row counts per table.
     """
-    missing = [f"{name}.csv" for name in TABLE_ORDER if name not in tables]
+    missing = [f"{name}.csv" for name in CORE_TABLES if name not in tables]
     if missing:
         raise ValueError("This doesn't look like a complete PlusOne backup (missing " + ", ".join(missing) + ").")
-    present = list(TABLE_ORDER)
+    present = [name for name in TABLE_ORDER if name in tables]
     prepared: dict[str, list[dict]] = {}
     for name in present:
         table = db.metadata.tables[name]
@@ -488,17 +491,9 @@ def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
             if prepared[name]:
                 conn.execute(db.insert(db.metadata.tables[name]), prepared[name])
     db.sync_seed_exercises()  # an older backup may predate newer built-in exercises
+    db.sync_seed_foods()
     return {name: len(rows) for name, rows in prepared.items()}
 
 
 def export_tables() -> dict[str, pd.DataFrame]:
-    return {
-        "exercises": db.query("SELECT * FROM exercises"),
-        "routines": db.query("SELECT * FROM routines"),
-        "routine_exercises": db.query("SELECT * FROM routine_exercises"),
-        "workouts": db.query("SELECT * FROM workouts"),
-        "workout_exercises": db.query("SELECT * FROM workout_exercises"),
-        "sets": db.query("SELECT * FROM sets"),
-        "body_log": db.query("SELECT * FROM body_log"),
-        "settings": db.query("SELECT * FROM settings"),
-    }
+    return {name: db.query(f"SELECT * FROM {name}") for name in TABLE_ORDER}  # names are our own constants

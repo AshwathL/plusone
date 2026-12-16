@@ -174,16 +174,20 @@ def weekly_rate_kg(log: pd.DataFrame, window_days: int = 21, min_points: int = 4
     return float(((x - x_mean) * (y - y_mean)).sum() / denom * 7)
 
 
-def observed_tdee(log: pd.DataFrame, window_days: int = 28) -> tuple[float, int] | None:
+def observed_tdee(log: pd.DataFrame, window_days: int = 28, intake: pd.Series | None = None) -> tuple[float, int] | None:
     """Back out TDEE from intake and weight change: intake - slope*7700.
 
     Needs >= 10 days with calories logged and a usable weight slope. Returns (kcal, days_used).
+    ``intake`` (calories indexed by date, e.g. from the food log) takes precedence over the body log's column.
     """
     if log.empty or "calories" not in log:
         return None
     d = log.assign(day=pd.to_datetime(log["day"])).sort_values("day")
     d = d[d["day"] >= d["day"].max() - pd.Timedelta(days=window_days)]
-    cals = d["calories"].dropna()
+    cals = d.set_index("day")["calories"].dropna().astype(float)
+    if intake is not None and not intake.empty:
+        start = d["day"].max() - pd.Timedelta(days=window_days)
+        cals = intake[intake.index >= start].astype(float).combine_first(cals)
     if len(cals) < 10:
         return None
     rate = weekly_rate_kg(d, window_days=window_days, min_points=5, min_span_days=12)
@@ -229,6 +233,53 @@ def exercise_kcal_per_day(weight_kg: float, act: Activity) -> float:
     lifting = act.sessions_per_week * act.session_minutes * 0.06 * weight_kg
     cardio = act.cardio_minutes_per_week * 0.10 * weight_kg
     return (lifting + cardio) / 7
+
+
+def bmr_options(sex: str, weight_kg: float, height_cm: float, age: float, lean_kg: float | None) -> dict[str, float]:
+    options = {"mifflin": bmr_mifflin(sex, weight_kg, height_cm, age)}
+    if lean_kg is not None:
+        options["katch"] = bmr_katch_mcardle(lean_kg)
+        options["cunningham"] = bmr_cunningham(lean_kg)
+    return options
+
+
+def pick_bmr(options: dict[str, float], method: str) -> str:
+    """The equation to use: your choice if it's available, else the best one the data allows."""
+    if method != "auto" and method in options:
+        return method
+    return "cunningham" if "cunningham" in options else "mifflin"
+
+
+def auto_phase(bf_pct: float | None, goal_bf: float) -> str:
+    if bf_pct is None:
+        return "maintain"
+    return "cut" if bf_pct > goal_bf + 0.2 else "bulk"
+
+
+BASELINE_STEPS = 2000  # everyday pottering is already inside the sedentary multiplier
+
+
+def step_kcal(steps: int, weight_kg: float, height_cm: float) -> float:
+    """Extra energy from walking: ~0.5 kcal per kg per km, stride ~41.5% of height."""
+    km = max(steps - BASELINE_STEPS, 0) * 0.415 * height_cm / 100 / 1000
+    return 0.5 * weight_kg * km
+
+
+def day_burn(bmr: float, weight_kg: float, height_cm: float, steps: int, lifting_minutes: float) -> dict[str, float]:
+    """Approximate energy used in one day, split into its parts."""
+    parts = {
+        "Resting + daily living": bmr * 1.2,
+        "Steps": step_kcal(steps, weight_kg, height_cm),
+        "Lifting": 0.06 * weight_kg * lifting_minutes,
+    }
+    return parts
+
+
+def projected_weekly_change_kg(balances: list[float]) -> float | None:
+    """Weight change per week if the average daily (eaten - burned) balance continues."""
+    if not balances:
+        return None
+    return sum(balances) / len(balances) * 7 / KCAL_PER_KG_FAT
 
 
 def tdee_estimate(bmr: float, weight_kg: float, act: Activity) -> float:

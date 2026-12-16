@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from plusone import calc, charts, store, ui
+from plusone import calc, charts, food, store, ui
 
 settings = store.get_settings()
 units = ui.get_units(settings)
@@ -46,17 +46,12 @@ goal_bf = float(settings["goal_bf"])
 
 # --- your numbers ----------------------------------------------------------- #
 BMR_NAMES = {"cunningham": "Cunningham", "katch": "Katch–McArdle", "mifflin": "Mifflin–St Jeor"}
-bmr_options = {"mifflin": calc.bmr_mifflin(sex, weight, height, age)}
-if lean is not None:
-    bmr_options["katch"] = calc.bmr_katch_mcardle(lean)
-    bmr_options["cunningham"] = calc.bmr_cunningham(lean)
-chosen = settings["bmr_method"]
-if chosen == "auto" or chosen not in bmr_options:
-    chosen = "cunningham" if "cunningham" in bmr_options else "mifflin"
+bmr_options = calc.bmr_options(sex, weight, height, age, lean)
+chosen = calc.pick_bmr(bmr_options, settings["bmr_method"])
 bmr = bmr_options[chosen]
 act = calc.Activity(settings["neat"], settings["sessions_per_week"], settings["session_minutes"], settings["cardio_minutes_per_week"])
 tdee_est = calc.tdee_estimate(bmr, weight, act)
-obs = calc.observed_tdee(log)
+obs = calc.observed_tdee(log, intake=food.complete_intake())
 
 tdee, tdee_source = tdee_est, "estimated"
 if obs is not None:
@@ -85,7 +80,7 @@ if obs is not None:
     st.segmented_control("TDEE source", ["Observed", "Estimated"], default="Observed", required=True, key="tdee_source",
                          help=f"Observed = average calories logged ({obs[1]} days) minus what your weight trend says you stored or burned. Estimated = equation × activity ({tdee_est:,.0f} kcal).")
 else:
-    st.caption("Estimated from the equation × your activity. Log calories on the Body page for 10+ days and PlusOne will calibrate this to your real metabolism.")
+    st.caption("Estimated from the equation × your activity. Log your food on the Food page (or calories on the Body page) for 10+ days and PlusOne will calibrate this to your real metabolism.")
 
 # --- phase ------------------------------------------------------------------ #
 st.markdown("#### Goal")
@@ -99,12 +94,13 @@ if sex == "female" and goal_bf < 16:
 elif goal_bf < 8:
     st.warning("Sub-8% isn't sustainable for most people. Consider a higher goal.", icon=":material/warning:")
 
+auto_phase = calc.auto_phase(bf, goal_bf)
 if bf is None:
-    auto_phase, auto_why = "maintain", "Add a body-fat measurement and PlusOne will pick cut or bulk for you."
-elif bf > goal_bf + 0.2:
-    auto_phase, auto_why = "cut", f"You're at {bf:.1f}% and heading for {goal_bf:g}%."
+    auto_why = "Add a body-fat measurement and PlusOne will pick cut or bulk for you."
+elif auto_phase == "cut":
+    auto_why = f"You're at {bf:.1f}% and heading for {goal_bf:g}%."
 else:
-    auto_phase, auto_why = "bulk", f"You're at or below your {goal_bf:g}% goal, so it's time to lean bulk."
+    auto_why = f"You're at or below your {goal_bf:g}% goal, so it's time to lean bulk."
 
 phase_labels = {"auto": "Auto", **calc.PHASES}
 phase_choice = st.segmented_control(

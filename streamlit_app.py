@@ -25,6 +25,10 @@ page = st.navigation(
                 help="Strength trends, personal records, volume per muscle and workout history.",
             ),
             st.Page(
+                "app_pages/food.py", title="Food", icon=":material/lunch_dining:",
+                help="Log meals, recipes, water and steps; see calories eaten, burned and where your weight is heading.",
+            ),
+            st.Page(
                 "app_pages/body.py", title="Body", icon=":material/monitor_weight:",
                 help="Log weight and skinfold measurements; see body fat, lean mass and trends.",
             ),

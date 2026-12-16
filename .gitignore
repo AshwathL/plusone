@@ -5,3 +5,4 @@ data/*.db
 data/*.db-*
 .streamlit/secrets.toml
 .pytest_cache/
+.serena/
