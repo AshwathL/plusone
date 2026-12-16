@@ -159,6 +159,155 @@ def complete_intake() -> pd.Series:
     return pd.Series(rows["kcal"].to_numpy(dtype=float), index=pd.to_datetime(rows["day"]), dtype=float)
 
 
+# --- meals and your meal plan ------------------------------------------------ #
+MEAL_TEMPLATE = {
+    "name": "4 meals around an evening workout",
+    "targets": {"manual_protein_g": 130.0, "manual_carb_g": 262.0, "manual_fat_g": 58.0},
+    "meals": [
+        ("Breakfast", "08:00", [("Egg (whole, boiled)", 150), ("Whole wheat bread", 56), ("Banana", 100)]),
+        ("Lunch", "12:30", [("Chicken breast (raw)", 125), ("White rice (cooked)", 150), ("Curd / dahi (toned)", 100), ("Mixed vegetable sabzi", 150)]),
+        ("Pre-workout", "16:30", [("Chicken breast (raw)", 125), ("White rice (cooked)", 150)]),
+        ("Dinner", "20:00", [("Egg (whole, boiled)", 150), ("Plain dosa", 180), ("Milk (toned)", 250), ("Sambar", 150)]),
+    ],
+}
+
+
+def list_slots() -> list[dict]:
+    return db.query("SELECT * FROM meal_slots ORDER BY position, id").to_dict("records")
+
+
+def _check_slot_name(name: str, slot_id: int | None = None) -> str:
+    name = name.strip()[:20]
+    if not name:
+        raise ValueError("Give the meal a name.")
+    if any(s["name"].lower() == name.lower() and s["id"] != slot_id for s in list_slots()):
+        raise ValueError(f"You already have a meal called '{name}'.")
+    return name
+
+
+def add_slot(name: str, time: str = "") -> int:
+    name = _check_slot_name(name)
+    position = max((s["position"] for s in list_slots()), default=-1) + 1
+    return db.insert_row(db.meal_slots, name=name, time=time, position=int(position))
+
+
+def update_slot(slot_id: int, name: str, time: str) -> None:
+    name = _check_slot_name(name, slot_id)
+    old = db.query("SELECT name FROM meal_slots WHERE id = :id", id=slot_id)["name"].iloc[0]
+    db.execute("UPDATE meal_slots SET name = :n, time = :t WHERE id = :id", n=name, t=time, id=slot_id)
+    db.execute("UPDATE food_log SET meal = :n WHERE meal = :old", n=name, old=str(old))  # keep history under the new name
+
+
+def delete_slot(slot_id: int) -> None:
+    """Remove a meal from the plan. Food already logged under it stays in your history."""
+    if len(list_slots()) <= 1:
+        raise ValueError("Keep at least one meal.")
+    db.execute("DELETE FROM plan_items WHERE slot_id = :id", id=slot_id)
+    db.execute("DELETE FROM meal_slots WHERE id = :id", id=slot_id)
+
+
+def move_slot(slot_id: int, delta: int) -> None:
+    ids = [int(s["id"]) for s in list_slots()]
+    i = ids.index(slot_id)
+    j = i + delta
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+        for position, sid in enumerate(ids):
+            db.execute("UPDATE meal_slots SET position = :p WHERE id = :id", p=position, id=sid)
+
+
+def plan_items(slot_id: int) -> list[dict]:
+    """Planned foods for a meal with their calories and macros at the planned weight."""
+    items = db.query("SELECT * FROM plan_items WHERE slot_id = :id ORDER BY id", id=slot_id).to_dict("records")
+    for item in items:
+        food = _food_by_name(str(item["food_name"]))
+        item["missing"] = food is None
+        for n in NUTRIENTS:
+            item[n] = food[n] * item["grams"] / 100 if food else 0.0
+    return items
+
+
+def plan_totals() -> dict[str, float]:
+    items = [item for slot in list_slots() for item in plan_items(int(slot["id"]))]
+    return {n: sum(i[n] for i in items) for n in NUTRIENTS}
+
+
+def add_plan_item(slot_id: int, food_name: str, grams: float) -> int:
+    if grams <= 0:
+        raise ValueError("Enter an amount above 0.")
+    return db.insert_row(db.plan_items, slot_id=slot_id, food_name=food_name, grams=float(grams))
+
+
+def set_plan_grams(item_id: int, grams: float) -> None:
+    db.execute("UPDATE plan_items SET grams = :g WHERE id = :id", g=float(grams), id=item_id)
+
+
+def remove_plan_item(item_id: int) -> None:
+    db.execute("DELETE FROM plan_items WHERE id = :id", id=item_id)
+
+
+def log_slot(day: date, slot_id: int) -> int:
+    """Log every planned food of one meal. Returns how many were added."""
+    slot = next(s for s in list_slots() if s["id"] == slot_id)
+    added = 0
+    for item in plan_items(slot_id):
+        if not item["missing"] and item["grams"] > 0:
+            db.insert_row(db.food_log, day=day.isoformat(), meal=slot["name"], name=item["food_name"], grams=item["grams"],
+                          **{n: item[n] for n in NUTRIENTS})
+            added += 1
+    return added
+
+
+def save_logged_as_plan(day: date, slot_id: int) -> int:
+    """Make what you actually ate for a meal the planned version of that meal."""
+    slot = next(s for s in list_slots() if s["id"] == slot_id)
+    entries = day_entries(day)
+    rows = [{"slot_id": slot_id, "food_name": r["name"], "grams": float(r["grams"])}
+            for r in entries[entries["meal"] == slot["name"]].to_dict("records")]
+    if rows:
+        with db.engine().begin() as conn:
+            conn.execute(db.plan_items.delete().where(db.plan_items.c.slot_id == slot_id))
+            conn.execute(db.insert(db.plan_items), rows)
+    return len(rows)
+
+
+def apply_meal_template() -> None:
+    """Replace the meal plan (not your food history) with the built-in 4-meal plan and its targets."""
+    with db.engine().begin() as conn:
+        conn.execute(db.plan_items.delete())
+        conn.execute(db.meal_slots.delete())
+        for position, (name, time, items) in enumerate(MEAL_TEMPLATE["meals"]):
+            key = conn.execute(db.insert(db.meal_slots).values(name=name, time=time, position=position)).inserted_primary_key
+            assert key is not None
+            conn.execute(db.insert(db.plan_items), [{"slot_id": int(key[0]), "food_name": f, "grams": float(g)} for f, g in items])
+    store.set_settings(macro_mode="manual", **MEAL_TEMPLATE["targets"])
+
+
+# --- editing ----------------------------------------------------------------- #
+def update_entry(entry_id: int, grams: float) -> None:
+    """Change the amount of something already logged, scaling its numbers."""
+    row = db.query("SELECT * FROM food_log WHERE id = :id", id=entry_id).to_dict("records")[0]
+    if grams <= 0:
+        raise ValueError("Enter an amount above 0, or delete the entry.")
+    factor = grams / row["grams"]
+    values = {n: row[n] * factor for n in NUTRIENTS}
+    with db.engine().begin() as conn:
+        conn.execute(db.food_log.update().where(db.food_log.c.id == entry_id).values(grams=float(grams), **values))
+
+
+def update_food(food_id: int, per100: dict[str, float], serving_name: str, serving_g: float) -> None:
+    """Correct any food's numbers. Past log entries are not rewritten."""
+    values = {n: max(float(per100.get(n, 0.0)), 0.0) for n in NUTRIENTS}
+    if values["protein_g"] + values["carb_g"] + values["fat_g"] > 101:
+        raise ValueError("Protein + carbs + fat can't exceed 100 g per 100 g.")
+    if serving_g <= 0:
+        raise ValueError("Serving size must be more than 0 g.")
+    source = "custom" if get_food(food_id)["source"] == "estimate" else get_food(food_id)["source"]
+    with db.engine().begin() as conn:
+        conn.execute(db.foods.update().where(db.foods.c.id == food_id).values(
+            serving_name=serving_name.strip() or "serving", serving_g=float(serving_g), source=source, **values))
+
+
 # --- energy ----------------------------------------------------------------- #
 def lifting_minutes(day: date) -> float:
     rows = db.query("SELECT started_at, finished_at FROM workouts WHERE day = :d AND finished_at IS NOT NULL", d=day.isoformat())
@@ -187,6 +336,9 @@ def current_numbers(today: date) -> dict | None:
     tdee = observed[0] if observed else calc.tdee_estimate(bmr, comp.weight_kg, activity)
     phase = str(s["phase"]) if s["phase"] != "auto" else calc.auto_phase(comp.bf_pct, float(s["goal_bf"]))
     split = float(s["protein_pct"]) if s["macro_mode"] == "split" else None
-    targets = calc.plan_macros(phase, tdee, comp.weight_kg, comp.bf_pct, str(s["pace"]), float(s["fat_pct"]), bmr, split)
+    if s["macro_mode"] == "manual" and s["manual_protein_g"]:
+        targets = calc.manual_targets(phase, tdee, comp.weight_kg, float(s["manual_protein_g"]), float(s["manual_carb_g"]), float(s["manual_fat_g"]))
+    else:
+        targets = calc.plan_macros(phase, tdee, comp.weight_kg, comp.bf_pct, str(s["pace"]), float(s["fat_pct"]), bmr, split)
     return {"weight_kg": comp.weight_kg, "bf_pct": comp.bf_pct, "height_cm": height, "bmr": bmr, "tdee": tdee,
             "targets": targets, "goal_bf": float(s["goal_bf"])}

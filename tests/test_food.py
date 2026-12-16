@@ -115,7 +115,7 @@ def test_food_page_log_water_steps_and_views(tmp_db):
     assert not at.exception, [e.value for e in at.exception]
     assert food.day_entries(TODAY)["grams"].tolist() == [135.0]  # 3 idli x 45 g
 
-    at.button(key="water_500").click().run()
+    at.button(key="water_double").click().run()
     at.number_input(key=f"steps_{TODAY.isoformat()}").set_value(8000).run()
     at.toggle(key=f"done_{TODAY.isoformat()}").set_value(True).run()
     assert not at.exception, [e.value for e in at.exception]
@@ -175,3 +175,95 @@ def test_recipe_builder_and_custom_food_ui(tmp_db):
     assert not at.exception, [e.value for e in at.exception]
     curd = food.get_food(fid("Protein curd"))
     assert curd["kcal"] == 80 and curd["protein_g"] == 10 and curd["source"] == "custom"
+
+
+def _food_page() -> AppTest:
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    return at.switch_page("app_pages/food.py").run()
+
+
+def _ok(at: AppTest) -> None:
+    assert not at.exception, [e.value for e in at.exception]
+
+
+def test_meal_template_matches_stated_targets_roughly(tmp_db):
+    food.apply_meal_template()
+    assert [s["name"] for s in food.list_slots()] == ["Breakfast", "Lunch", "Pre-workout", "Dinner"]
+    assert not any(i["missing"] for s in food.list_slots() for i in food.plan_items(s["id"]))
+    totals = food.plan_totals()
+    assert 2000 < totals["kcal"] < 2250 and 120 < totals["protein_g"] < 150
+    assert store.get_settings()["macro_mode"] == "manual"
+
+
+def test_manual_targets_add_up():
+    t = calc.manual_targets("cut", 2500, 80.0, 130, 262, 58)
+    assert t.kcal == 4 * 130 + 4 * 262 + 9 * 58 == 2090
+    assert t.adjustment_kcal == -410 and t.rate_pct_week < 0
+
+
+def test_meals_load_edit_log_and_change_amounts(tmp_db):
+    profile()
+    at = _food_page()
+    at.segmented_control(key="food_view").set_value("meals").run()
+    at.button(key="use_template").click().run()
+    _ok(at)
+    slots = food.list_slots()
+    first = slots[0]["id"]
+    assert at.text_input(key=f"sn_{first}").value == "Breakfast"  # not the stale default "Breakfast/Lunch/Snack" set
+    assert at.text_input(key=f"sn_{slots[2]['id']}").value == "Pre-workout"
+
+    at.text_input(key=f"sn_{first}").set_value("Meal 1").run()
+    item = food.plan_items(first)[0]
+    at.number_input(key=f"pi_{item['id']}").set_value(100.0).run()
+    at.selectbox(key=f"pf_{first}").set_value("Apple").run()
+    at.button(key=f"pa_{first}").click().run()
+    _ok(at)
+    assert [(i["food_name"], i["grams"]) for i in food.plan_items(first)][::3] == [("Egg (whole, boiled)", 100.0), ("Apple", 100.0)]
+    at.button(key=f"dn_{first}").click().run()
+    assert [s["name"] for s in food.list_slots()][:2] == ["Lunch", "Meal 1"]
+    at.text_input(key="new_slot_name").set_value("Post-workout").run()
+    at.button(key="new_slot").click().run()
+    _ok(at)
+    assert food.list_slots()[-1]["name"] == "Post-workout"
+
+    at.segmented_control(key="food_view").set_value("log").run()
+    at.button(key=f"log_slot_{first}").click().run()
+    _ok(at)
+    entries = food.day_entries(TODAY)
+    assert len(entries) == 4 and set(entries["meal"]) == {"Meal 1"}
+    egg = entries.iloc[0]
+    at.number_input(key=f"eg_{egg['id']}").set_value(150.0).run()
+    _ok(at)
+    assert food.day_entries(TODAY).iloc[0]["kcal"] == pytest.approx(egg["kcal"] * 1.5)
+    at.button(key=f"keep_{first}").click().run()
+    assert food.plan_items(first)[0]["grams"] == 150
+    at.button(key=f"del_food_{egg['id']}").click().run()
+    _ok(at)
+    assert len(food.day_entries(TODAY)) == 3
+
+
+def test_goals_food_edit_and_custom_targets(tmp_db):
+    profile()
+    at = _food_page()
+    at.segmented_control(key="food_view").set_value("meals").run()
+    at.number_input(key="glass_ml_w").set_value(750).run()
+    at.segmented_control(key="food_view").set_value("log").run()
+    at.button(key="water_glass").click().run()
+    assert food.day_info(TODAY)["water_ml"] == 750
+
+    at.segmented_control(key="food_view").set_value("foods").run()
+    at.selectbox(key="edit_food").set_value("Plain dosa").run()
+    dosa = fid("Plain dosa")
+    at.number_input(key=f"x_kcal_{dosa}").set_value(210.0).run()
+    at.button(key="x_save").click().run()
+    _ok(at)
+    assert food.get_food(dosa)["kcal"] == 210 and food.get_food(dosa)["source"] == "custom"
+
+    at.switch_page("app_pages/plan.py").run()
+    at.segmented_control(key="mode_w").set_value("manual").run()
+    at.number_input(key="manual_protein_g_w").set_value(140).run()
+    at.number_input(key="manual_carb_g_w").set_value(250).run()
+    at.number_input(key="manual_fat_g_w").set_value(60).run()
+    _ok(at)
+    assert next(m for m in at.metric if m.label == "Calories per day").value.startswith("2,100")
+    assert food.current_numbers(TODAY)["targets"].protein_g == 140

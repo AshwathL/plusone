@@ -29,6 +29,7 @@ FOODS: list[tuple[str, str, float, float, float, float, float, float, str, float
     ("Oats (dry)", "Grains", 380, 13, 66, 7.0, 10, 0, "1/2 cup", 40),
     ("Muesli", "Grains", 370, 10, 68, 6.0, 8.0, 0, "1/2 cup", 45),
     ("White bread", "Grains", 265, 8.5, 49, 3.5, 2.5, 0, "1 slice", 28),
+    ("Whole wheat bread", "Grains", 250, 10, 44, 3.5, 6.0, 0, "1 slice", 28),
     ("Brown bread", "Grains", 250, 9.5, 45, 3.5, 5.0, 0, "1 slice", 28),
     ("Vegetable biryani", "Grains", 160, 3.5, 24, 5.5, 2.0, 0, "1 plate", 300),
     ("Chicken biryani", "Grains", 180, 9.0, 21, 6.5, 1.0, 30, "1 plate", 350),

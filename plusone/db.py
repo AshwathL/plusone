@@ -139,6 +139,20 @@ food_log = Table(
     Column("grams", Float, nullable=False),
     *_nutrients(),
 )
+meal_slots = Table(
+    "meal_slots", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(20), nullable=False, unique=True),
+    Column("time", String(5), nullable=False, default=""),
+    Column("position", Integer, nullable=False),
+)
+plan_items = Table(
+    "plan_items", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("slot_id", Integer, nullable=False),
+    Column("food_name", String(120), nullable=False),
+    Column("grams", Float, nullable=False),
+)
 day_log = Table(
     "day_log", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
@@ -222,6 +236,11 @@ def sync_seed_foods(eng: Engine | None = None) -> int:
         missing = [dict(zip(keys, row, strict=True), source="estimate") for row in foods_seed.FOODS if row[0].lower() not in existing]
         if missing:
             conn.execute(insert(foods), missing)
+        if not conn.execute(text("SELECT COUNT(*) FROM meal_slots")).scalar():
+            conn.execute(insert(meal_slots), [
+                {"name": n, "time": t, "position": i}
+                for i, (n, t) in enumerate([("Breakfast", "08:00"), ("Lunch", "12:30"), ("Snack", "16:30"), ("Dinner", "20:00")])
+            ])
     return len(missing)
 
 

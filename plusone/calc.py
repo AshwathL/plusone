@@ -426,6 +426,21 @@ def plan_macros(
     )
 
 
+def manual_targets(phase: str, tdee: float, weight_kg: float, protein_g: float, carb_g: float, fat_g: float) -> Targets:
+    """Targets you typed in yourself. Calories follow from the grams (4 / 4 / 9 kcal per gram)."""
+    kcal = 4 * protein_g + 4 * carb_g + 9 * fat_g
+    adjustment = kcal - tdee
+    notes: list[str] = []
+    if protein_g / weight_kg < PROTEIN_LOW_G_PER_KG:
+        notes.append(f"Protein is {protein_g / weight_kg:.1f} g/kg, under the ~1.6 g/kg most studies find useful for keeping and building muscle.")
+    if fat_g < 0.6 * weight_kg:
+        notes.append("Fat is under ~0.6 g/kg, which can affect hormones and vitamin absorption.")
+    return Targets(
+        phase=phase, kcal=round(kcal), protein_g=round(protein_g), fat_g=round(fat_g), carb_g=round(carb_g), tdee=round(tdee),
+        adjustment_kcal=round(adjustment), rate_pct_week=round(adjustment * 7 / KCAL_PER_KG_FAT / weight_kg * 100, 2), notes=notes,
+    )
+
+
 def day_split(targets: Targets, training_days: int, shift: float = 0.08) -> dict[str, dict[str, float]]:
     """Carb-cycle the week: training days get ``shift`` more calories (from carbs), rest days less.
 

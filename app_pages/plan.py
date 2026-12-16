@@ -122,12 +122,12 @@ st.segmented_control(
 )
 
 # --- macro split ------------------------------------------------------------ #
-mode_labels = {"auto": "Evidence-based", "split": "Custom split"}
+mode_labels = {"auto": "Evidence-based", "split": "Custom split", "manual": "My numbers"}
 mode = st.segmented_control(
     "Macro split", list(mode_labels), format_func=mode_labels.get, default=settings["macro_mode"], required=True, key="mode_w",
     on_change=persist, args=("macro_mode", "mode_w"),
     help="Evidence-based sets protein from your body size (higher while cutting) and fat at the share below. "
-    "Custom split lets you choose each macro as a % of calories; carbs get the rest.",
+    "Custom split lets you choose each macro as a % of calories; carbs get the rest. My numbers lets you type grams.",
 )
 protein_pct = None
 if mode == "split":
@@ -146,8 +146,22 @@ if mode == "split":
     carb_share = 100 - protein_pct - float(settings["fat_pct"])
     st.caption(f"Carbs fill the rest: **{carb_share:g}%** of calories. Split: {protein_pct:g}% protein / {carb_share:g}% carbs / {float(settings['fat_pct']):g}% fat.")
 
+manual = None
+if mode == "manual":
+    suggested = calc.plan_macros(phase, tdee, weight, bf, settings["pace"], float(settings["fat_pct"]), bmr)
+    cols = st.columns(3, wrap=False)
+    grams = []
+    for col, (label, key, start) in zip(cols, (("Protein (g)", "manual_protein_g", suggested.protein_g), ("Carbs (g)", "manual_carb_g", suggested.carb_g), ("Fat (g)", "manual_fat_g", suggested.fat_g)), strict=True):
+        with col:
+            grams.append(st.number_input(label, 0, 1000, int(settings[key] or start), step=5, key=f"{key}_w", on_change=persist, args=(key, f"{key}_w", float)))
+    manual = grams
+    st.caption("Calories follow from these: protein and carbs are 4 kcal per gram, fat is 9. Phase and pace don't change your numbers.")
+
 # --- targets ---------------------------------------------------------------- #
-targets = calc.plan_macros(phase, tdee, weight, bf, settings["pace"], float(settings["fat_pct"]), bmr, protein_pct)
+if manual:
+    targets = calc.manual_targets(phase, tdee, weight, *manual)
+else:
+    targets = calc.plan_macros(phase, tdee, weight, bf, settings["pace"], float(settings["fat_pct"]), bmr, protein_pct)
 
 with st.container(border=True):
     st.caption(f"{calc.PHASES[phase].upper()} · DAILY AVERAGE")

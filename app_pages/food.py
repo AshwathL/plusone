@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -9,6 +9,22 @@ settings = store.get_settings()
 units = ui.get_units(settings)
 today = ui.today()
 numbers = food.current_numbers(today)
+
+
+def forget(*prefixes: str) -> None:
+    """Drop widget values tied to database ids: ids get reused after a delete, and a stale value would reappear."""
+    for key in [k for k in st.session_state if isinstance(k, str) and k.startswith(prefixes)]:
+        del st.session_state[key]
+
+
+def delete_logged(entry_id: int) -> None:
+    food.delete_entry(entry_id)
+    forget(f"eg_{entry_id}")
+
+
+def remove_item(item_id: int) -> None:
+    food.remove_plan_item(item_id)
+    forget(f"pi_{item_id}")
 
 
 def toast_error(e: Exception) -> None:
@@ -44,6 +60,18 @@ def save_steps(day: date, key: str) -> None:
 
 def save_complete(day: date, key: str) -> None:
     food.set_day(day, complete=int(st.session_state[key]))
+
+
+def change_amount(entry_id: int) -> None:
+    try:
+        food.update_entry(entry_id, float(st.session_state[f"eg_{entry_id}"]))
+    except ValueError as e:
+        toast_error(e)
+
+
+def keep_meal(day: date, slot_id: int) -> None:
+    if food.save_logged_as_plan(day, slot_id):
+        st.toast("Saved. You can log it in one tap from now on.", icon=":material/bookmark:")
 
 
 def log_view() -> None:
@@ -87,35 +115,54 @@ def log_view() -> None:
         st.segmented_control("Measure in", ["servings", "grams"], default="servings", required=True, key="log_unit", on_change=reset_amount)
         a, b = st.columns(2, wrap=False)
         a.number_input("Amount", 0.0, 5000.0, 1.0, step=0.5, key="log_amount")
-        b.selectbox("Meal", food.MEALS, key="log_meal")
+        b.selectbox("Meal", [s["name"] for s in food.list_slots()], key="log_meal")
         st.button("Add", type="primary", icon=":material/add:", key="log_add", width="stretch", on_click=add_entry, args=(day,), disabled=fid is None)
-        st.caption("Not listed? Add it under **My foods**, or build the dish under **Recipes**.")
+        st.caption("Not listed? Add it under **Foods**, or build the dish under **Recipes**.")
 
-    # --- what's logged ------------------------------------------------------ #
+    # --- meals: planned and logged ------------------------------------------ #
     if entries.empty:
         previous = day - timedelta(days=1)
         if not food.day_entries(previous).empty:
             st.button("Copy the previous day's food", icon=":material/content_copy:", key="copy_prev", width="stretch", on_click=food.copy_day, args=(previous, day))
-    for meal in food.MEALS:
-        rows = entries[entries["meal"] == meal]
-        if rows.empty:
+    slots = food.list_slots()
+    names = [sl["name"] for sl in slots]
+    slots += [{"id": None, "name": m, "time": ""} for m in entries["meal"].unique() if m not in names]  # meals you've since removed
+    for slot in slots:
+        rows = entries[entries["meal"] == slot["name"]]
+        planned = food.plan_items(int(slot["id"])) if slot["id"] is not None else []
+        if rows.empty and not planned:
             continue
-        st.markdown(f"**{meal}** · {rows['kcal'].sum():,.0f} kcal")
-        for r in rows.to_dict("records"):
-            with st.container(horizontal=True, vertical_alignment="center", wrap=False):
-                st.markdown(f"{r['name']}  \n:gray[{r['grams']:.0f} g · {r['kcal']:.0f} kcal · P {r['protein_g']:.0f} · C {r['carb_g']:.0f} · F {r['fat_g']:.0f}]", width="stretch")
-                st.button("", icon=":material/delete:", key=f"del_food_{r['id']}", type="tertiary", on_click=food.delete_entry, args=(int(r["id"]),))
+        with st.container(border=True):
+            head = f"**{slot['name']}**" + (f"  :gray[{slot['time']}]" if slot["time"] else "")
+            st.markdown(head + (f" · {rows['kcal'].sum():,.0f} kcal" if not rows.empty else ""))
+            if rows.empty:
+                st.caption(" · ".join(f"{i['food_name']} {i['grams']:g} g" for i in planned))
+                st.button(f"Log this ({sum(i['kcal'] for i in planned):,.0f} kcal)", key=f"log_slot_{slot['id']}", icon=":material/done_all:",
+                          width="stretch", on_click=food.log_slot, args=(day, int(slot["id"])))
+                continue
+            for r in rows.to_dict("records"):
+                with st.container(horizontal=True, vertical_alignment="center", wrap=False):
+                    st.markdown(f"{r['name']}  \n:gray[{r['grams']:.0f} g · {r['kcal']:.0f} kcal · P {r['protein_g']:.0f} · C {r['carb_g']:.0f} · F {r['fat_g']:.0f}]", width="stretch")
+                    with st.popover("", icon=":material/edit:", type="tertiary", key=f"pop_{r['id']}"):
+                        st.number_input("Grams", 1.0, 5000.0, float(round(r["grams"], 1)), step=10.0, key=f"eg_{r['id']}",
+                                        on_change=change_amount, args=(int(r["id"]),))
+                        st.button("Delete", icon=":material/delete:", key=f"del_food_{r['id']}", on_click=delete_logged, args=(int(r["id"]),))
+            if slot["id"] is not None:
+                st.button("Save as my usual " + slot["name"].lower(), key=f"keep_{slot['id']}", type="tertiary", icon=":material/bookmark:",
+                          on_click=keep_meal, args=(day, int(slot["id"])))
 
     # --- water -------------------------------------------------------------- #
     info = food.day_info(day)
-    water_goal = int(round(35 * numbers["weight_kg"] / 250) * 250) if numbers else 3000
+    auto_water = int(round(35 * numbers["weight_kg"] / 250) * 250) if numbers else 3000
+    water_goal = int(settings["water_goal_ml"]) or auto_water
+    glass = int(settings["glass_ml"])
     with st.container(border=True):
         st.markdown("**Water**")
         st.progress(min(info["water_ml"] / water_goal, 1.0), text=f"{info['water_ml'] / 1000:.2f} of {water_goal / 1000:.1f} L")
         with st.container(horizontal=True):
-            st.button("+250 ml", key="water_250", on_click=food.add_water, args=(day, 250))
-            st.button("+500 ml", key="water_500", on_click=food.add_water, args=(day, 500))
-            st.button("Undo 250 ml", key="water_undo", type="tertiary", on_click=food.add_water, args=(day, -250))
+            st.button(f"+{glass} ml", key="water_glass", on_click=food.add_water, args=(day, glass))
+            st.button(f"+{glass * 2} ml", key="water_double", on_click=food.add_water, args=(day, glass * 2))
+            st.button(f"Undo {glass} ml", key="water_undo", type="tertiary", on_click=food.add_water, args=(day, -glass))
 
     # --- steps and energy --------------------------------------------------- #
     with st.container(border=True):
@@ -123,6 +170,8 @@ def log_view() -> None:
         steps_key = f"steps_{day.isoformat()}"
         st.number_input("Steps", 0, 100_000, info["steps"], step=500, key=steps_key, on_change=save_steps, args=(day, steps_key),
                         help="Type the day's total from your phone or watch.")
+        if settings["step_goal"]:
+            st.progress(min(info["steps"] / settings["step_goal"], 1.0), text=f"{info['steps']:,} of {settings['step_goal']:,} steps")
         if numbers:
             parts = calc.day_burn(numbers["bmr"], numbers["weight_kg"], numbers["height_cm"], info["steps"], food.lifting_minutes(day))
             burned = sum(parts.values())
@@ -139,6 +188,111 @@ def log_view() -> None:
     done_key = f"done_{day.isoformat()}"
     st.toggle("I've logged everything for this day", bool(info["complete"]), key=done_key, on_change=save_complete, args=(day, done_key),
               help="Only finished days count towards your weight projection and maintenance calibration, so a half-logged day can't skew them.")
+
+
+# --------------------------------------------------------------------------- #
+# Meals (the plan you can log in one tap)
+# --------------------------------------------------------------------------- #
+def rename_slot(slot_id: int) -> None:
+    when = st.session_state[f"st_{slot_id}"]
+    try:
+        food.update_slot(slot_id, st.session_state[f"sn_{slot_id}"], when.strftime("%H:%M") if when else "")
+    except ValueError as e:
+        toast_error(e)
+
+
+def remove_slot(slot_id: int) -> None:
+    try:
+        food.delete_slot(slot_id)
+    except ValueError as e:
+        toast_error(e)
+        return
+    forget("sn_", "st_", "pf_", "pg_", "pi_")
+
+
+def add_item(slot_id: int) -> None:
+    name = st.session_state.get(f"pf_{slot_id}")
+    if not name:
+        return
+    try:
+        food.add_plan_item(slot_id, name, float(st.session_state[f"pg_{slot_id}"]))
+    except ValueError as e:
+        toast_error(e)
+        return
+    st.session_state[f"pf_{slot_id}"] = None
+
+
+def change_item(item_id: int) -> None:
+    food.set_plan_grams(item_id, float(st.session_state[f"pi_{item_id}"]))
+
+
+def new_slot() -> None:
+    try:
+        food.add_slot(st.session_state.new_slot_name)
+    except ValueError as e:
+        toast_error(e)
+        return
+    st.session_state.new_slot_name = ""
+
+
+def save_goal(key: str) -> None:
+    store.set_settings(**{key: int(st.session_state[f"{key}_w"])})
+
+
+def use_template() -> None:
+    food.apply_meal_template()
+    forget("sn_", "st_", "pf_", "pg_", "pi_")
+    st.toast("Meal plan and targets loaded.", icon=":material/check:")
+
+
+def meals_view() -> None:
+    totals = food.plan_totals()
+    if totals["kcal"]:
+        with st.container(border=True):
+            st.markdown(f"**Your plan:** {totals['kcal']:,.0f} kcal · protein {totals['protein_g']:.0f} g · carbs {totals['carb_g']:.0f} g · fat {totals['fat_g']:.0f} g")
+            if numbers:
+                t = numbers["targets"]
+                st.caption(f"Against your target: {totals['kcal'] - t.kcal:+,.0f} kcal · protein {totals['protein_g'] - t.protein_g:+.0f} g · "
+                           f"carbs {totals['carb_g'] - t.carb_g:+.0f} g · fat {totals['fat_g'] - t.fat_g:+.0f} g")
+    foods = food.list_foods()["name"].tolist()
+    slots = food.list_slots()
+    for n, slot in enumerate(slots):
+        sid = int(slot["id"])
+        items = food.plan_items(sid)
+        with st.expander(f"{slot['name']} · {sum(i['kcal'] for i in items):,.0f} kcal", icon=":material/restaurant:"):
+            a, b = st.columns([2, 1], wrap=False)
+            a.text_input("Meal name", slot["name"], key=f"sn_{sid}", max_chars=20, on_change=rename_slot, args=(sid,))
+            b.time_input("Time", time.fromisoformat(slot["time"]) if slot["time"] else None, key=f"st_{sid}", on_change=rename_slot, args=(sid,))
+            for item in items:
+                with st.container(horizontal=True, vertical_alignment="bottom", wrap=False):
+                    label = item["food_name"] + (" (deleted food)" if item["missing"] else f" · {item['kcal']:.0f} kcal")
+                    st.number_input(f"{label} — grams", 0.0, 5000.0, float(item["grams"]), step=10.0, key=f"pi_{item['id']}",
+                                    on_change=change_item, args=(int(item["id"]),))
+                    st.button("", icon=":material/close:", key=f"pr_{item['id']}", type="tertiary", on_click=remove_item, args=(int(item["id"]),))
+            c, d = st.columns([2, 1], wrap=False, vertical_alignment="bottom")
+            c.selectbox("Add a food", foods, index=None, key=f"pf_{sid}", placeholder="Search…")
+            d.number_input("Grams", 0.0, 5000.0, 100.0, step=10.0, key=f"pg_{sid}")
+            st.button("Add to this meal", icon=":material/add:", key=f"pa_{sid}", on_click=add_item, args=(sid,))
+            with st.container(horizontal=True):
+                st.button("Move up", icon=":material/arrow_upward:", key=f"up_{sid}", type="tertiary", disabled=n == 0, on_click=food.move_slot, args=(sid, -1))
+                st.button("Move down", icon=":material/arrow_downward:", key=f"dn_{sid}", type="tertiary", disabled=n == len(slots) - 1, on_click=food.move_slot, args=(sid, 1))
+                st.button("Delete meal", icon=":material/delete:", key=f"ds_{sid}", type="tertiary", on_click=remove_slot, args=(sid,))
+
+    with st.container(border=True):
+        st.text_input("New meal", key="new_slot_name", max_chars=20, placeholder="e.g. Post-workout")
+        st.button("Add meal", icon=":material/add:", key="new_slot", on_click=new_slot)
+
+    with st.expander("Water and step goals", icon=":material/tune:"):
+        st.number_input("Water goal (ml, 0 = about 35 ml per kg)", 0, 10000, int(settings["water_goal_ml"]), step=250, key="water_goal_ml_w", on_change=save_goal, args=("water_goal_ml",))
+        st.number_input("Glass or bottle size (ml)", 50, 2000, int(settings["glass_ml"]), step=50, key="glass_ml_w", on_change=save_goal, args=("glass_ml",))
+        st.number_input("Daily step goal", 0, 50000, int(settings["step_goal"]), step=500, key="step_goal_w", on_change=save_goal, args=("step_goal",))
+
+    with st.expander("Start from a ready-made plan", icon=":material/auto_awesome:", expanded=not totals["kcal"]):
+        t = food.MEAL_TEMPLATE["targets"]
+        st.markdown(f"**{food.MEAL_TEMPLATE['name']}**")
+        st.caption(f"Breakfast, lunch, pre-workout and dinner, with targets of {t['manual_protein_g']:g} g protein, {t['manual_carb_g']:g} g carbs and {t['manual_fat_g']:g} g fat. "
+                   "It replaces your meals and targets, not your food history.")
+        st.button("Use this plan", icon=":material/add:", key="use_template", on_click=use_template)
 
 
 # --------------------------------------------------------------------------- #
@@ -257,6 +411,19 @@ def add_custom() -> None:
         s[f"cf_{n}"] = 0.0
 
 
+NUTRIENT_LABELS = {"kcal": "Calories", "protein_g": "Protein (g)", "carb_g": "Carbs (g)", "fat_g": "Fat (g)", "fibre_g": "Fibre (g)", "chol_mg": "Cholesterol (mg)"}
+
+
+def save_food_edit(food_id: int) -> None:
+    s = st.session_state
+    try:
+        food.update_food(food_id, {n: float(s[f"x_{n}_{food_id}"]) for n in food.NUTRIENTS}, s[f"x_serving_name_{food_id}"], float(s[f"x_serving_g_{food_id}"]))
+    except ValueError as e:
+        toast_error(e)
+        return
+    st.toast("Saved.", icon=":material/check:")
+
+
 def my_foods_view() -> None:
     st.caption("Add something from a packet label, or copy numbers you trust from another app.")
     with st.container(border=True):
@@ -265,13 +432,25 @@ def my_foods_view() -> None:
         a.text_input("Serving is called", "serving", key="cf_serving_name")
         b.number_input("Serving weight (g)", 1.0, 2000.0, 100.0, step=5.0, key="cf_serving_g")
         st.segmented_control("The numbers below are per", ["100 g", "one serving"], default="100 g", required=True, key="cf_per")
-        labels = {"kcal": "Calories", "protein_g": "Protein (g)", "carb_g": "Carbs (g)", "fat_g": "Fat (g)", "fibre_g": "Fibre (g)", "chol_mg": "Cholesterol (mg)"}
         cols = st.columns(2, wrap=False)
-        for i, (n, label) in enumerate(labels.items()):
+        for i, (n, label) in enumerate(NUTRIENT_LABELS.items()):
             cols[i % 2].number_input(label, 0.0, 5000.0, 0.0, step=1.0, key=f"cf_{n}")
         st.button("Save food", type="primary", icon=":material/save:", key="cf_save", width="stretch", on_click=add_custom)
-    mine = food.list_foods()
-    mine = mine[mine["source"] == "custom"]
+    everything = food.list_foods()
+    by_name = {str(r["name"]): r for r in everything.to_dict("records")}
+    with st.expander("Correct any food's numbers", icon=":material/edit:"):
+        picked = st.selectbox("Food to edit", list(by_name), index=None, key="edit_food", placeholder="Search…")
+        if picked:
+            item = by_name[picked]
+            fid = int(item["id"])
+            st.caption("Values per 100 g. Days you've already logged keep their old numbers.")
+            st.text_input("Serving is called", item["serving_name"], key=f"x_serving_name_{fid}")
+            st.number_input("Serving weight (g)", 1.0, 5000.0, float(item["serving_g"]), key=f"x_serving_g_{fid}")
+            cols = st.columns(2, wrap=False)
+            for i, n in enumerate(food.NUTRIENTS):
+                cols[i % 2].number_input(NUTRIENT_LABELS[n], 0.0, 5000.0, float(round(item[n], 1)), key=f"x_{n}_{fid}")
+            st.button("Save changes", type="primary", icon=":material/save:", key="x_save", on_click=save_food_edit, args=(fid,))
+    mine = everything[everything["source"] == "custom"]
     if not mine.empty:
         st.markdown("**Your foods** (values per 100 g)")
         for r in mine.to_dict("records"):
@@ -323,6 +502,6 @@ def trend_view() -> None:
                "the first week or two of a diet moves water as well as fat, and your weigh-ins are the real check.")
 
 
-views = {"log": "Log", "recipes": "Recipes", "foods": "My foods", "trend": "Trend"}
+views = {"log": "Log", "meals": "Meals", "recipes": "Recipes", "foods": "Foods", "trend": "Trend"}
 view = st.segmented_control("View", list(views), format_func=views.get, default="log", required=True, key="food_view", label_visibility="collapsed")
-{"log": log_view, "recipes": recipes_view, "foods": my_foods_view, "trend": trend_view}[view]()
+{"log": log_view, "meals": meals_view, "recipes": recipes_view, "foods": my_foods_view, "trend": trend_view}[view]()

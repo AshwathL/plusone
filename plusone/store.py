@@ -28,6 +28,12 @@ DEFAULTS: dict[str, object] = {
     "fat_pct": 25.0,
     "macro_mode": "auto",
     "protein_pct": 25.0,
+    "manual_protein_g": 0.0,
+    "manual_carb_g": 0.0,
+    "manual_fat_g": 0.0,
+    "water_goal_ml": 0,  # 0 = about 35 ml per kg
+    "glass_ml": 250,
+    "step_goal": 8000,
     "carb_cycle": False,
     "bmr_method": "auto",
     "rest_default": 90,
@@ -446,7 +452,7 @@ def delete_body_entries(ids: list[int]) -> None:
 
 
 CORE_TABLES = ["exercises", "routines", "routine_exercises", "workouts", "workout_exercises", "sets", "body_log", "settings"]
-FOOD_TABLES = ["foods", "recipe_items", "food_log", "day_log"]  # absent from backups made before food tracking
+FOOD_TABLES = ["foods", "recipe_items", "food_log", "day_log", "meal_slots", "plan_items"]  # absent from backups made before food tracking
 TABLE_ORDER = CORE_TABLES + FOOD_TABLES
 
 
