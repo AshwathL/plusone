@@ -499,8 +499,8 @@ def delete_body_entries(ids: list[int]) -> None:
 
 
 CORE_TABLES = ["exercises", "routines", "routine_exercises", "workouts", "workout_exercises", "sets", "body_log", "settings"]
-FOOD_TABLES = ["foods", "recipe_items", "food_log", "day_log", "meal_slots", "plan_items"]  # absent from backups made before food tracking
-TABLE_ORDER = CORE_TABLES + FOOD_TABLES
+OPTIONAL_TABLES = ["foods", "recipe_items", "food_log", "day_log", "meal_slots", "plan_items", "tape_log"]  # absent from older backups
+TABLE_ORDER = CORE_TABLES + OPTIONAL_TABLES
 
 
 def _py(value, column):
@@ -546,6 +546,30 @@ def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
     db.sync_seed_exercises()  # an older backup may predate newer built-in exercises
     db.sync_seed_foods()
     return {name: len(rows) for name, rows in prepared.items()}
+
+
+TAPE_SITES = {"waist_cm": "Waist", "chest_cm": "Chest", "arm_cm": "Upper arm", "thigh_cm": "Thigh", "hips_cm": "Hips"}
+
+
+def tape_frame() -> pd.DataFrame:
+    df = db.query("SELECT * FROM tape_log ORDER BY day")
+    df["day"] = pd.to_datetime(df["day"])
+    for col in TAPE_SITES:
+        df[col] = pd.to_numeric(df[col])
+    return df
+
+
+def save_tape(day: date, values_cm: dict[str, float]) -> None:
+    """Save the sites you measured (values above 0). Sites you leave blank keep what was saved for that day."""
+    measured = {k: float(v) for k, v in values_cm.items() if k in TAPE_SITES and v and v > 0}
+    if not measured:
+        return
+    with db.engine().begin() as conn:
+        row = conn.execute(db.tape_log.select().where(db.tape_log.c.day == day.isoformat())).mappings().first()
+        if row:
+            conn.execute(db.tape_log.update().where(db.tape_log.c.day == day.isoformat()).values(**measured))
+        else:
+            conn.execute(db.insert(db.tape_log).values(day=day.isoformat(), **measured))
 
 
 def export_tables() -> dict[str, pd.DataFrame]:

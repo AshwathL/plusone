@@ -7,7 +7,7 @@ Progressive-overload workout tracker + body-composition and macro planner, built
 - **Food**: log meals from a starter list of Indian foods (approximate values), your own labels or recipes weighed by the gram; water, steps, calories burned and a weight projection.
 - **Configurable**: edit, rename or delete any food or exercise (built-ins too), move logged food between meals and days, define your own meals, macro targets, maintenance calories, water and step goals.
 - **Progress**: estimated 1RM trends, rep records, volume, sets per muscle, editable history.
-- **Body**: weight + skinfold caliper entry (Jackson–Pollock 7/3-site, Durnin–Womersley) → body fat, fat/lean mass, trend.
+- **Body**: weight + skinfold caliper entry (Jackson–Pollock 7/3-site, Durnin–Womersley) → body fat, fat/lean mass, trend. A progress summary (fat vs lean change, strength change) and tape measurements.
 - **Plan**: TDEE (estimated, or observed from your own data) and weekly calorie/macro targets for cut → lean bulk.
 - **Evidence**: sources behind every number.
 

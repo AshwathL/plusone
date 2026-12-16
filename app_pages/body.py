@@ -1,15 +1,17 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
 
-from plusone import calc, charts, store, ui
+from plusone import calc, charts, store, training, ui
 
 settings = store.get_settings()
 units = ui.get_units(settings)
 log = store.body_frame()
 today = ui.today()
 profile_ok = store.profile_complete(settings)
+tape = store.tape_frame()
+length_unit, per_cm = ("in", 1 / 2.54) if units.system == "lb" else ("cm", 1.0)
 
 view = st.segmented_control("View", ["Log", "Trends", "Entries"], default="Log", required=True, key="body_view", label_visibility="collapsed")
 
@@ -81,6 +83,18 @@ if view == "Log":
         bf_pct = st.number_input("Body fat (%)", 3.0, 60.0, 15.0, step=0.1, format="%.1f", key="bl_bf_manual", help="From a DEXA scan, smart scale or another method.")
         method = "manual"
 
+    with st.expander("Tape measurements (optional)", icon=":material/straighten:"):
+        st.caption("Measure relaxed, at the same spot each time. Leave a box at 0 if you didn't measure it.")
+        saved = tape[tape["day"] == pd.Timestamp(day)]
+        girths: dict[str, float] = {}
+        cols = st.columns(2, wrap=False)
+        for i, (key, label) in enumerate(store.TAPE_SITES.items()):
+            old = saved[key].iloc[0] if not saved.empty else None
+            entered = cols[i % 2].number_input(
+                f"{label} ({length_unit})", 0.0, 300.0, 0.0 if old is None or pd.isna(old) else round(float(old) * per_cm, 1),
+                step=0.5, format="%.1f", key=f"tape_{key}_{day.isoformat()}",
+            )
+            girths[key] = entered / per_cm
     notes = st.text_input("Notes (optional)", key="bl_notes", placeholder="e.g. morning, fasted")
     if st.button("Save entry", type="primary", icon=":material/save:", width="stretch"):
         if mode == "Skinfolds" and bf_pct is None:
@@ -89,6 +103,7 @@ if view == "Log":
             store.save_body_entry(
                 day, units.to_kg(weight), bf_pct, method, sites or None, float(calories) if calories else None, notes
             )
+            store.save_tape(day, girths)
             st.toast("Entry saved.", icon=":material/check:")
             st.rerun()
 
@@ -131,6 +146,36 @@ elif view == "Trends":
     )
     st.caption("The trend line smooths out water and food noise. Judge progress by the trend, not by single mornings.")
 
+    # --- the journey so far ------------------------------------------------- #
+    st.markdown("#### Your progress")
+    periods = {"4 weeks": 28, "12 weeks": 84, "All time": None}
+    period = st.segmented_control("Period", list(periods), default="All time", required=True, key="journey_period")
+    days = periods[period]
+    since = None if days is None else pd.Timestamp(today - timedelta(days=days))
+    change = calc.body_change(log, since)
+
+    def signed(kg: float) -> str:
+        return f"{units.disp(kg):+.1f} {units.label}"
+
+    if change is None:
+        st.info("Take skinfolds (or enter a body-fat %) on two different days in this period to see how much fat you've lost and muscle you've held or gained.",
+                icon=":material/straighten:")
+    else:
+        with st.grid(2):
+            st.metric("Weight", signed(change["weight_kg"]), border=True)
+            st.metric("Body fat", f"{change['bf_points']:+.1f} points", border=True)
+            st.metric("Fat mass", signed(change["fat_kg"]), border=True)
+            st.metric("Lean mass", signed(change["lean_kg"]), border=True)
+        st.markdown(calc.read_change(change))
+        st.caption(f"{change['from']:%d %b} to {change['to']:%d %b %Y}, {change['readings']} measurements. Lean mass is muscle plus water, glycogen and organs, "
+                   "and caliper readings can be a few percent off, so trust a trend over several measurements more than any single change.")
+
+    strength = training.strength_change(store.sets_frame(), since)
+    if not strength.empty:
+        up = int((strength["pct"] > 0.5).sum())
+        st.markdown(f"**Strength:** {up} of {len(strength)} lifts are up, typically {strength['pct'].median():+.1f}% in estimated 1-rep max.")
+        st.caption("Getting stronger while lean mass holds or rises is the best sign you're building or keeping muscle.")
+
     bf = d.dropna(subset=["bf_pct"]).assign(**{"Body fat %": lambda x: x["bf_pct"]})
     if len(bf):
         st.markdown("#### Body fat")
@@ -138,18 +183,28 @@ elif view == "Trends":
             bf, "day", [{"y": "Body fat %", "name": "Body fat %"}], alt="Measured body fat percentage over time with your goal marked",
             key="bf_chart", y_label="%", mark_y=float(settings["goal_bf"]), mark_label=f"Goal {settings['goal_bf']:g}%",
         )
-        comp_df = bf.assign(
-            **{
-                f"Fat mass ({units.label})": (bf["weight_kg"] * bf["bf_pct"] / 100).map(units.disp).round(2),
-                f"Lean mass ({units.label})": (bf["weight_kg"] * (1 - bf["bf_pct"] / 100)).map(units.disp).round(2),
-            }
-        )
+        lean_col, fat_col = f"Lean mass ({units.label})", f"Fat mass ({units.label})"
+        comp_df = bf.assign(**{
+            fat_col: (bf["weight_kg"] * bf["bf_pct"] / 100).map(units.disp).round(2),
+            lean_col: (bf["weight_kg"] * (1 - bf["bf_pct"] / 100)).map(units.disp).round(2),
+        })
         if len(bf) >= 2:
-            st.markdown("#### Fat mass and lean mass")
-            charts.line_chart(
-                comp_df, "day", [{"y": f"Fat mass ({units.label})"}, {"y": f"Lean mass ({units.label})"}],
-                alt="Fat mass and lean mass over time; the goal is falling fat mass with steady lean mass", key="comp_chart",
-            )
+            st.markdown("#### Lean mass (muscle)")
+            charts.line_chart(comp_df, "day", [{"y": lean_col}], alt="Lean mass over time", key="lean_chart", y_label=units.label)
+            st.markdown("#### Fat mass")
+            charts.line_chart(comp_df, "day", [{"y": fat_col}], alt="Fat mass over time", key="fat_chart", y_label=units.label)
+
+    measured_sites = [k for k in store.TAPE_SITES if not tape.empty and tape[k].notna().any()]
+    if measured_sites:
+        st.markdown("#### Tape measurements")
+        site = st.segmented_control("Measurement", measured_sites, format_func=store.TAPE_SITES.get, default=measured_sites[0],
+                                    required=True, key="tape_site", wrap=True)
+        rows = tape.dropna(subset=[site])
+        label = f"{store.TAPE_SITES[site]} ({length_unit})"
+        rows = rows.assign(**{label: (rows[site] * per_cm).round(1)})
+        first, last = float(rows[label].iloc[0]), float(rows[label].iloc[-1])
+        st.caption(f"{last:g} {length_unit} now, {last - first:+.1f} {length_unit} since {rows['day'].iloc[0]:%d %b %Y}.")
+        charts.line_chart(rows, "day", [{"y": label}], alt=f"{store.TAPE_SITES[site]} measurement over time", key="tape_chart", y_label=length_unit)
 
 # --------------------------------------------------------------------------- #
 else:

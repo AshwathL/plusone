@@ -140,6 +140,16 @@ food_log = Table(
     Column("grams", Float, nullable=False),
     *_nutrients(),
 )
+tape_log = Table(  # tape-measure readings; NULL = not measured that day
+    "tape_log", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("day", String(10), nullable=False, unique=True),
+    Column("waist_cm", Float, nullable=True),
+    Column("chest_cm", Float, nullable=True),
+    Column("arm_cm", Float, nullable=True),
+    Column("thigh_cm", Float, nullable=True),
+    Column("hips_cm", Float, nullable=True),
+)
 meal_slots = Table(
     "meal_slots", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),

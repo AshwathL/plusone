@@ -70,6 +70,22 @@ def session_summary(sets: pd.DataFrame) -> pd.DataFrame:
     return best.merge(agg, on=["workout_id", "exercise_id"]).sort_values("day").reset_index(drop=True)
 
 
+def strength_change(sets: pd.DataFrame, since: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Per exercise: estimated 1RM in the first and latest session of the period (needs two sessions)."""
+    columns = ["name", "first_e1rm", "latest_e1rm", "pct"]
+    if sets.empty:
+        return pd.DataFrame(columns=columns)
+    if since is not None:
+        sets = sets[sets["day"] >= since]
+    rows = []
+    for _, mine in sets.groupby("exercise_id"):
+        summary = session_summary(mine)
+        if len(summary) >= 2 and summary["e1rm"].iloc[0] > 0:
+            first, latest = float(summary["e1rm"].iloc[0]), float(summary["e1rm"].iloc[-1])
+            rows.append({"name": mine["name"].iloc[0], "first_e1rm": first, "latest_e1rm": latest, "pct": (latest - first) / first * 100})
+    return pd.DataFrame(rows, columns=columns).sort_values("pct", ascending=False)
+
+
 def detect_prs(current: pd.DataFrame, previous: pd.DataFrame) -> list[dict]:
     """PRs in ``current`` working sets versus everything in ``previous``.
 

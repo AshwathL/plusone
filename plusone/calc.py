@@ -441,6 +441,52 @@ def manual_targets(phase: str, tdee: float, weight_kg: float, protein_g: float, 
     )
 
 
+# Skinfold body fat is only good to a few percent, so small changes in lean or fat mass may be measurement noise.
+NOISE_KG = 1.0
+
+
+def body_change(log: pd.DataFrame, since: pd.Timestamp | None = None) -> dict | None:
+    """Change in weight, body fat, fat mass and lean mass between the first and latest body-fat measurement.
+
+    ``since`` limits it to measurements on or after that date. None until there are two measurements.
+    """
+    if log.empty:
+        return None
+    measured = log.dropna(subset=["bf_pct"]).sort_values("day")
+    if since is not None:
+        measured = measured[measured["day"] >= since]
+    if len(measured) < 2:
+        return None
+    first, last = measured.iloc[0], measured.iloc[-1]
+    w0, w1, b0, b1 = float(first["weight_kg"]), float(last["weight_kg"]), float(first["bf_pct"]), float(last["bf_pct"])
+    return {
+        "from": first["day"], "to": last["day"], "readings": len(measured),
+        "weight_kg": w1 - w0, "bf_points": b1 - b0,
+        "fat_kg": fat_mass(w1, b1) - fat_mass(w0, b0), "lean_kg": lean_mass(w1, b1) - lean_mass(w0, b0),
+    }
+
+
+def read_change(change: dict) -> str:
+    """One honest sentence about what a ``body_change`` result shows."""
+    fat, lean = change["fat_kg"], change["lean_kg"]
+    fat_moved, lean_moved = abs(fat) >= NOISE_KG, abs(lean) >= NOISE_KG
+    if not fat_moved and not lean_moved:
+        return "No clear change yet: both differences are within what a caliper can get wrong. Give it a few more weeks."
+    if fat_moved and fat < 0 and not lean_moved:
+        return "You're losing fat and holding on to your lean mass. That is what a good cut looks like."
+    if fat_moved and fat < 0 and lean > 0:
+        return "Fat is down and lean mass is up: the best case. Keep doing what you're doing."
+    if fat_moved and fat < 0:
+        return "Fat is down, but some lean mass went with it. Check protein, keep lifting heavy and consider a slower pace."
+    if lean_moved and lean > 0 and fat > lean:
+        return "You've gained lean mass, but more fat than that. A smaller surplus would keep the bulk cleaner."
+    if lean_moved and lean > 0:
+        return "Lean mass is climbing with little fat alongside it. A good bulk."
+    if fat_moved and fat > 0:
+        return "Fat is up without a clear gain in lean mass. Check your calories against your target."
+    return "Lean mass reads lower. Re-measure under the same conditions before reacting to it."
+
+
 def day_split(targets: Targets, training_days: int, shift: float = 0.08) -> dict[str, dict[str, float]]:
     """Carb-cycle the week: training days get ``shift`` more calories (from carbs), rest days less.
 
