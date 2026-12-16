@@ -451,7 +451,8 @@ TABLE_ORDER = ["exercises", "routines", "routine_exercises", "workouts", "workou
 def _py(value, column):
     """CSV cell -> value suitable for the column type (NaN -> None, floats that are whole -> int)."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
-        return None
+        # CSV can't tell an empty string from a missing value; required text columns get "" back.
+        return "" if not column.nullable and column.type.python_type is str else None
     kind = column.type.python_type
     if kind is int:
         return int(float(value))

@@ -140,3 +140,20 @@ def test_routine_order_rotates_and_finished_goes_last(tmp_db):
     wid = store.start_workout(ids[3], date(2025, 1, 8))
     store.discard_workout(wid)  # a discarded workout doesn't count
     assert store.next_routine_id() == ids[3]
+
+
+def test_restore_from_real_csv_files(tmp_db):
+    """CSV turns empty text into missing values; restore must still work (blank notes are the normal case)."""
+    import io
+    from datetime import date
+
+    import pandas as pd
+
+    ids = store.apply_template("Full body (3 days)")
+    wid = store.start_workout(ids[0], date(2025, 1, 6))
+    store.finish_workout(wid, "")
+    store.save_body_entry(date(2025, 1, 6), 80.0)
+    frames = {n: pd.read_csv(io.StringIO(f.to_csv(index=False))) for n, f in store.export_tables().items()}
+    counts = store.import_tables(frames)
+    assert counts["workouts"] == 1 and counts["body_log"] == 1
+    assert store.recent_workouts(1)["notes"].iloc[0] == ""
