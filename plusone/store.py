@@ -34,6 +34,9 @@ DEFAULTS: dict[str, object] = {
     "water_goal_ml": 0,  # 0 = about 35 ml per kg
     "glass_ml": 250,
     "step_goal": 8000,
+    "manual_tdee": 0.0,  # 0 = calculate
+    "retired_foods": "",
+    "retired_exercises": "",
     "carb_cycle": False,
     "bmr_method": "auto",
     "rest_default": 90,
@@ -92,6 +95,44 @@ def add_exercise(name: str, muscle: str, equipment: str, increment_kg: float) ->
     if not existing.empty:
         raise ValueError(f"'{name}' already exists.")
     return db.insert_row(db.exercises, name=name, muscle=muscle, equipment=equipment, increment_kg=increment_kg, is_custom=1)
+
+
+def _is_builtin_exercise(name: str) -> bool:
+    return any(row[0].lower() == name.lower() for row in seed.EXERCISES)
+
+
+def update_exercise(exercise_id: int, name: str, muscle: str, equipment: str, increment_kg: float) -> None:
+    """Edit any exercise, built-in or not. History and routines follow it because they reference its id."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Give the exercise a name.")
+    clash = db.query("SELECT id FROM exercises WHERE LOWER(name) = :n AND id != :id", n=name.lower(), id=exercise_id)
+    if not clash.empty:
+        raise ValueError(f"'{name}' already exists.")
+    old = str(db.query("SELECT name FROM exercises WHERE id = :id", id=exercise_id)["name"].iloc[0])
+    db.execute(
+        "UPDATE exercises SET name = :n, muscle = :m, equipment = :e, increment_kg = :i, is_custom = 1 WHERE id = :id",
+        n=name, m=muscle, e=equipment, i=increment_kg, id=exercise_id,
+    )
+    if old.lower() != name.lower() and _is_builtin_exercise(old):
+        db.set_retired("retired_exercises", old)
+
+
+def delete_exercise(exercise_id: int) -> None:
+    """Delete an exercise that nothing uses. Ones in a routine or your history can only be renamed."""
+    used = db.query(
+        "SELECT (SELECT COUNT(*) FROM routine_exercises WHERE exercise_id = :id) AS r, "
+        "(SELECT COUNT(*) FROM workout_exercises WHERE exercise_id = :id) + (SELECT COUNT(*) FROM sets WHERE exercise_id = :id) AS w",
+        id=exercise_id,
+    )
+    if int(used["r"].iloc[0]):
+        raise ValueError("It's in one of your routines. Remove it there first.")
+    if int(used["w"].iloc[0]):
+        raise ValueError("You have workout history for it, so it can't be deleted. You can rename it.")
+    name = str(db.query("SELECT name FROM exercises WHERE id = :id", id=exercise_id)["name"].iloc[0])
+    db.execute("DELETE FROM exercises WHERE id = :id", id=exercise_id)
+    if _is_builtin_exercise(name):
+        db.set_retired("retired_exercises", name)
 
 
 def set_exercise_increment(exercise_id: int, increment_kg: float) -> None:
@@ -213,6 +254,12 @@ def move_routine_exercise(row_id: int, routine_id: int, direction: int) -> None:
 def apply_template(template_name: str) -> list[int]:
     """Create every routine of a starter template. Returns the new routine ids."""
     tpl = seed.TEMPLATES[template_name]
+    have = set(list_exercises()["name"])
+    needed = {row[0] for rows in tpl["routines"].values() for row in rows} - have
+    if needed:  # you renamed or deleted some of the template's exercises: bring those back
+        for ex_name in needed:
+            db.set_retired("retired_exercises", ex_name, False)
+        db.sync_seed_exercises()
     ex = list_exercises()
     by_name = dict(zip(ex["name"], ex["id"], strict=True))
     ids = []

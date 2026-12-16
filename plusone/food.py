@@ -6,7 +6,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from plusone import calc, db, store
+from plusone import calc, db, foods_seed, store
 
 NUTRIENTS = ("kcal", "protein_g", "carb_g", "fat_g", "fibre_g", "chol_mg")
 MEALS = ["Breakfast", "Lunch", "Snack", "Dinner"]
@@ -56,10 +56,41 @@ def add_food(name: str, per100: dict[str, float], serving_name: str = "serving",
                          serving_g=float(serving_g), source=source, **values)
 
 
+def _is_starter(name: str) -> bool:
+    return any(row[0].lower() == name.lower() for row in foods_seed.FOODS)
+
+
 def delete_food(food_id: int) -> None:
-    """Remove a food. Past log entries keep their numbers."""
+    """Remove any food. Past log entries keep their numbers."""
+    name = str(get_food(food_id)["name"])
     db.execute("DELETE FROM recipe_items WHERE recipe_id = :id", id=food_id)
     db.execute("DELETE FROM foods WHERE id = :id", id=food_id)
+    if _is_starter(name):
+        db.set_retired("retired_foods", name)
+
+
+def rename_food(food_id: int, new_name: str) -> None:
+    """Rename a food everywhere it appears: meal plan, recipes and past log entries."""
+    new_name = new_name.strip()
+    old = str(get_food(food_id)["name"])
+    if not new_name:
+        raise ValueError("Give the food a name.")
+    if new_name == old:
+        return
+    other = _food_by_name(new_name)
+    if other and other["id"] != food_id:
+        raise ValueError(f"'{new_name}' already exists.")
+    with db.engine().begin() as conn:
+        conn.execute(db.foods.update().where(db.foods.c.id == food_id).values(name=new_name))
+        conn.execute(db.plan_items.update().where(db.plan_items.c.food_name == old).values(food_name=new_name))
+        conn.execute(db.recipe_items.update().where(db.recipe_items.c.name == old).values(name=new_name))
+        conn.execute(db.food_log.update().where(db.food_log.c.name == old).values(name=new_name))
+    if old.lower() != new_name.lower() and _is_starter(old):
+        db.set_retired("retired_foods", old)
+
+
+def move_entry(entry_id: int, meal: str, day: date) -> None:
+    db.execute("UPDATE food_log SET meal = :m, day = :d WHERE id = :id", m=meal, d=day.isoformat(), id=entry_id)
 
 
 # --- recipes ---------------------------------------------------------------- #
@@ -285,6 +316,10 @@ def save_logged_as_plan(day: date, slot_id: int) -> int:
 
 def apply_meal_template() -> None:
     """Replace the meal plan (not your food history) with the built-in 4-meal plan and its targets."""
+    needed = {f for _, _, items in MEAL_TEMPLATE["meals"] for f, _ in items}
+    for name in needed - set(list_foods()["name"]):  # renamed or deleted: bring the starter version back
+        db.set_retired("retired_foods", name, False)
+    db.sync_seed_foods()
     with db.engine().begin() as conn:
         conn.execute(db.plan_items.delete())
         conn.execute(db.meal_slots.delete())
@@ -345,7 +380,7 @@ def current_numbers(today: date) -> dict | None:
     bmr = options[calc.pick_bmr(options, str(s["bmr_method"]))]
     observed = calc.observed_tdee(log, intake=complete_intake())
     activity = calc.Activity(str(s["neat"]), int(s["sessions_per_week"]), int(s["session_minutes"]), int(s["cardio_minutes_per_week"]))
-    tdee = observed[0] if observed else calc.tdee_estimate(bmr, comp.weight_kg, activity)
+    tdee = float(s["manual_tdee"]) or (observed[0] if observed else calc.tdee_estimate(bmr, comp.weight_kg, activity))
     phase = str(s["phase"]) if s["phase"] != "auto" else calc.auto_phase(comp.bf_pct, float(s["goal_bf"]))
     split = float(s["protein_pct"]) if s["macro_mode"] == "split" else None
     if s["macro_mode"] == "manual" and s["manual_protein_g"]:

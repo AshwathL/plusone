@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -204,6 +205,20 @@ def engine() -> Engine:
     return eng
 
 
+def retired(conn, key: str) -> set[str]:
+    """Lower-cased names of built-ins you renamed or deleted (stored in settings under ``key``)."""
+    raw = conn.execute(text("SELECT value FROM settings WHERE key = :k"), {"k": key}).scalar()
+    return set(json.loads(raw)) if raw else set()
+
+
+def set_retired(key: str, name: str, is_retired: bool = True) -> None:
+    with engine().begin() as conn:
+        names = retired(conn, key)
+        names = names | {name.lower()} if is_retired else names - {name.lower()}
+        conn.execute(text("DELETE FROM settings WHERE key = :k"), {"k": key})
+        conn.execute(insert(settings).values(key=key, value=json.dumps(sorted(names))))
+
+
 def sync_seed_exercises(eng: Engine | None = None) -> int:
     """Make sure every built-in exercise exists (and apply library renames). Safe to run repeatedly.
 
@@ -217,10 +232,11 @@ def sync_seed_exercises(eng: Engine | None = None) -> int:
             if old.lower() in existing and new.lower() not in existing:
                 conn.execute(text("UPDATE exercises SET name = :new WHERE name = :old AND is_custom = 0"), {"new": new, "old": old})
                 existing = (existing - {old.lower()}) | {new.lower()}
+        skip = existing | retired(conn, "retired_exercises")
         missing = [
             {"name": n, "muscle": m, "equipment": e, "increment_kg": inc, "is_custom": 0}
             for n, m, e, inc in seed.EXERCISES
-            if n.lower() not in existing
+            if n.lower() not in skip
         ]
         if missing:
             conn.execute(insert(exercises), missing)
@@ -233,7 +249,8 @@ def sync_seed_foods(eng: Engine | None = None) -> int:
     keys = ("name", "category", "kcal", "protein_g", "carb_g", "fat_g", "fibre_g", "chol_mg", "serving_name", "serving_g")
     with eng.begin() as conn:
         existing = {str(r[0]).lower() for r in conn.execute(text("SELECT name FROM foods"))}
-        missing = [dict(zip(keys, row, strict=True), source="estimate") for row in foods_seed.FOODS if row[0].lower() not in existing]
+        skip = existing | retired(conn, "retired_foods")
+        missing = [dict(zip(keys, row, strict=True), source="estimate") for row in foods_seed.FOODS if row[0].lower() not in skip]
         if missing:
             conn.execute(insert(foods), missing)
         if not conn.execute(text("SELECT COUNT(*) FROM meal_slots")).scalar():

@@ -58,6 +58,8 @@ if obs is not None:
     source = st.session_state.get("tdee_source", "Observed")
     if source == "Observed":
         tdee, tdee_source = obs[0], "observed"
+if settings["manual_tdee"]:
+    tdee, tdee_source = float(settings["manual_tdee"]), "your number"
 
 with st.container(horizontal=True, vertical_alignment="center"):
     st.caption(f"{sex.title()} · {age:.0f} y · {units.num(height / 2.54 if units.system == 'lb' else height, 0)} {'in' if units.system == 'lb' else 'cm'}")
@@ -236,6 +238,10 @@ with st.expander("Advanced", icon=":material/tune:"):
             on_change=persist, args=("fat_pct", "fat_pct_w", float), help="15–30% is the researched range. Carbs fill what's left.",
         )
     bmr_labels = {"auto": "Auto (best available)", "cunningham": "Cunningham (needs body fat)", "katch": "Katch–McArdle (needs body fat)", "mifflin": "Mifflin–St Jeor"}
+    st.number_input(
+        "Your own maintenance calories (0 = calculate)", 0, 8000, int(settings["manual_tdee"]), step=50, key="mtdee_w",
+        on_change=persist, args=("manual_tdee", "mtdee_w", float), help="Overrides the maintenance figure your targets are built from.",
+    )
     st.selectbox("BMR equation", list(bmr_labels), index=list(bmr_labels).index(settings["bmr_method"]), format_func=bmr_labels.get, key="bmr_w", on_change=persist, args=("bmr_method", "bmr_w"))
     st.number_input("Bulk ceiling body fat (%)", 10.0, 30.0, float(settings["bulk_ceiling"]), step=0.5, key="ceil_w", on_change=persist, args=("bulk_ceiling", "ceil_w", float), help="A rule of thumb, not a study result: stop the bulk around here to keep the next cut short.")
     cmp = pd.DataFrame({"Equation": [bmr_labels[k].split(" (")[0] for k in bmr_options], "BMR (kcal)": [round(v) for v in bmr_options.values()]})

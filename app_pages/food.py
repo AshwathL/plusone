@@ -69,6 +69,12 @@ def change_amount(entry_id: int) -> None:
         toast_error(e)
 
 
+def move_logged(entry_id: int) -> None:
+    food.move_entry(entry_id, st.session_state[f"mv_{entry_id}"], st.session_state[f"md_{entry_id}"])
+    forget(f"eg_{entry_id}", f"mv_{entry_id}", f"md_{entry_id}")
+    st.toast("Moved.", icon=":material/check:")
+
+
 def keep_meal(day: date, slot_id: int) -> None:
     if food.save_logged_as_plan(day, slot_id):
         st.toast("Saved. You can log it in one tap from now on.", icon=":material/bookmark:")
@@ -148,6 +154,9 @@ def log_view() -> None:
                         pieces, step = food.portion(r["grams"], library.get(r["name"]))
                         st.number_input(f"Grams ({pieces})" if pieces else "Grams", 1.0, 5000.0, float(round(r["grams"], 1)), step=step, key=f"eg_{r['id']}",
                                         on_change=change_amount, args=(int(r["id"]),))
+                        meals = names if r["meal"] in names else [*names, r["meal"]]
+                        st.selectbox("Meal", meals, index=meals.index(r["meal"]), key=f"mv_{r['id']}", on_change=move_logged, args=(int(r["id"]),))
+                        st.date_input("Day", day, max_value=today, format="DD/MM/YYYY", key=f"md_{r['id']}", on_change=move_logged, args=(int(r["id"]),))
                         st.button("Delete", icon=":material/delete:", key=f"del_food_{r['id']}", on_click=delete_logged, args=(int(r["id"]),))
             if slot["id"] is not None:
                 st.button("Save as my usual " + slot["name"].lower(), key=f"keep_{slot['id']}", type="tertiary", icon=":material/bookmark:",
@@ -420,11 +429,19 @@ NUTRIENT_LABELS = {"kcal": "Calories", "protein_g": "Protein (g)", "carb_g": "Ca
 def save_food_edit(food_id: int) -> None:
     s = st.session_state
     try:
+        food.rename_food(food_id, s[f"x_name_{food_id}"])
+        s.edit_food = s[f"x_name_{food_id}"].strip()
         food.update_food(food_id, {n: float(s[f"x_{n}_{food_id}"]) for n in food.NUTRIENTS}, s[f"x_serving_name_{food_id}"], float(s[f"x_serving_g_{food_id}"]))
     except ValueError as e:
         toast_error(e)
         return
     st.toast("Saved.", icon=":material/check:")
+
+
+def remove_food(food_id: int) -> None:
+    food.delete_food(food_id)
+    st.session_state.edit_food = None
+    st.toast("Food deleted.", icon=":material/check:")
 
 
 def my_foods_view() -> None:
@@ -441,18 +458,20 @@ def my_foods_view() -> None:
         st.button("Save food", type="primary", icon=":material/save:", key="cf_save", width="stretch", on_click=add_custom)
     everything = food.list_foods()
     by_name = {str(r["name"]): r for r in everything.to_dict("records")}
-    with st.expander("Correct any food's numbers", icon=":material/edit:"):
+    with st.expander("Edit, rename or delete any food", icon=":material/edit:"):
         picked = st.selectbox("Food to edit", list(by_name), index=None, key="edit_food", placeholder="Search…")
         if picked:
             item = by_name[picked]
             fid = int(item["id"])
             st.caption("Values per 100 g. Days you've already logged keep their old numbers.")
+            st.text_input("Name", item["name"], key=f"x_name_{fid}")
             st.text_input("Serving is called", item["serving_name"], key=f"x_serving_name_{fid}")
             st.number_input("Serving weight (g)", 1.0, 5000.0, float(item["serving_g"]), key=f"x_serving_g_{fid}")
             cols = st.columns(2, wrap=False)
             for i, n in enumerate(food.NUTRIENTS):
                 cols[i % 2].number_input(NUTRIENT_LABELS[n], 0.0, 5000.0, float(round(item[n], 1)), key=f"x_{n}_{fid}")
             st.button("Save changes", type="primary", icon=":material/save:", key="x_save", on_click=save_food_edit, args=(fid,))
+            st.button("Delete this food", type="tertiary", icon=":material/delete:", key="x_delete", on_click=remove_food, args=(fid,))
     mine = everything[everything["source"] == "custom"]
     if not mine.empty:
         st.markdown("**Your foods** (values per 100 g)")

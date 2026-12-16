@@ -72,6 +72,45 @@ def confirm_delete(rid: int, name: str) -> None:
             st.rerun()
 
 
+def save_exercise(ex_id: int) -> None:
+    s = st.session_state
+    try:
+        store.update_exercise(ex_id, s[f"lx_name_{ex_id}"], s[f"lx_muscle_{ex_id}"], s[f"lx_equip_{ex_id}"], units.to_kg(float(s[f"lx_step_{ex_id}"])))
+    except ValueError as e:
+        st.toast(str(e), icon=":material/error:")
+        return
+    st.toast("Exercise saved.", icon=":material/check:")
+
+
+def remove_exercise(ex_id: int) -> None:
+    try:
+        store.delete_exercise(ex_id)
+    except ValueError as e:
+        st.toast(str(e), icon=":material/error:")
+        return
+    st.session_state.lib_pick = None
+    st.toast("Exercise deleted.", icon=":material/check:")
+
+
+def library_editor() -> None:
+    with st.expander("Edit the exercise library", icon=":material/edit_note:"):
+        by_id = store.list_exercises().set_index("id")
+        ex_id = st.selectbox("Exercise to edit", by_id.index.tolist(), index=None, key="lib_pick", placeholder="Search…",
+                             format_func=lambda i: by_id.loc[i, "name"])
+        if ex_id is None:
+            return
+        row = by_id.loc[ex_id]
+        muscles = seed.MUSCLES if row["muscle"] in seed.MUSCLES else [*seed.MUSCLES, row["muscle"]]
+        gear = seed.EQUIPMENT if row["equipment"] in seed.EQUIPMENT else [*seed.EQUIPMENT, row["equipment"]]
+        st.text_input("Name", row["name"], key=f"lx_name_{ex_id}")
+        a, b = st.columns(2, wrap=False)
+        a.selectbox("Muscle group", muscles, index=muscles.index(row["muscle"]), key=f"lx_muscle_{ex_id}")
+        b.selectbox("Equipment", gear, index=gear.index(row["equipment"]), key=f"lx_equip_{ex_id}")
+        st.number_input(f"Smallest weight jump ({units.label})", 0.25, 50.0, max(round(units.disp(row["increment_kg"]), 2), 0.25), step=0.25, key=f"lx_step_{ex_id}")
+        st.button("Save exercise", type="primary", icon=":material/save:", key="lx_save", on_click=save_exercise, args=(int(ex_id),))
+        st.button("Delete exercise", type="tertiary", icon=":material/delete:", key="lx_delete", on_click=remove_exercise, args=(int(ex_id),))
+
+
 # --- top actions ------------------------------------------------------------ #
 with st.container(horizontal=True):
     with st.popover("New routine", icon=":material/add:"):
@@ -85,6 +124,7 @@ with st.container(horizontal=True):
 
 if routines.empty:
     st.info("No routines yet. Create one, or add a starter plan and tweak it.", icon=":material/info:", title="Start here")
+    library_editor()
     st.stop()
 
 ids = routines["id"].astype(int).tolist()
@@ -150,3 +190,5 @@ with st.container(border=True):
         "Add to routine", type="primary", icon=":material/add:", key="add_btn", width="stretch",
         on_click=add_exercise, args=(rid,), disabled=not picker.is_ready("add"),
     )
+
+library_editor()
