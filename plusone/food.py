@@ -13,6 +13,17 @@ MEALS = ["Breakfast", "Lunch", "Snack", "Dinner"]
 
 
 # --- foods ------------------------------------------------------------------ #
+def portion(grams: float, food: dict | None) -> tuple[str, float]:
+    """How an amount reads in pieces ("3 × egg") and how much one +/- tap should change it, in grams."""
+    if not food:
+        return "", 10.0
+    unit = str(food["serving_name"]).removeprefix("1 ").strip()
+    if not unit or unit == "serving" or unit[0].isdigit() or "/" in unit:  # no natural piece to count
+        return "", 10.0
+    size = float(food["serving_g"])
+    return f"{round(grams / size, 2):g} × {unit}", size
+
+
 def list_foods() -> pd.DataFrame:
     return db.query("SELECT * FROM foods ORDER BY LOWER(name)")
 
@@ -222,6 +233,7 @@ def plan_items(slot_id: int) -> list[dict]:
     for item in items:
         food = _food_by_name(str(item["food_name"]))
         item["missing"] = food is None
+        item["pieces"], item["step"] = portion(item["grams"], food)
         for n in NUTRIENTS:
             item[n] = food[n] * item["grams"] / 100 if food else 0.0
     return items

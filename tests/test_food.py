@@ -267,3 +267,24 @@ def test_goals_food_edit_and_custom_targets(tmp_db):
     _ok(at)
     assert next(m for m in at.metric if m.label == "Calories per day").value.startswith("2,100")
     assert food.current_numbers(TODAY)["targets"].protein_g == 140
+
+
+def test_quantities_step_by_the_piece(tmp_db):
+    egg = food.get_food(fid("Egg (whole, boiled)"))
+    assert food.portion(150, egg) == ("3 × egg", 50)
+    assert food.portion(180, food.get_food(fid("Plain dosa"))) == ("2 × dosa", 90)
+    assert food.portion(125, food.get_food(fid("Chicken breast (raw)"))) == ("", 10.0)  # weighed, not counted
+    assert food.portion(10, food.get_food(fid("Peanut butter")))[0] == "0.62 × tbsp"
+    assert food.portion(50, None) == ("", 10.0)
+
+    food.apply_meal_template()
+    breakfast = food.list_slots()[0]["id"]
+    at = _food_page()
+    at.segmented_control(key="food_view").set_value("meals").run()
+    eggs = food.plan_items(breakfast)[0]
+    box = at.number_input(key=f"pi_{eggs['id']}")
+    assert "3 × egg" in box.label and box.step == 50
+    box.increment().run()
+    _ok(at)
+    assert food.plan_items(breakfast)[0]["grams"] == 200
+    assert "4 × egg" in at.number_input(key=f"pi_{eggs['id']}").label

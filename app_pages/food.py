@@ -124,6 +124,7 @@ def log_view() -> None:
         previous = day - timedelta(days=1)
         if not food.day_entries(previous).empty:
             st.button("Copy the previous day's food", icon=":material/content_copy:", key="copy_prev", width="stretch", on_click=food.copy_day, args=(previous, day))
+    library = {str(r["name"]): r for r in food.list_foods().to_dict("records")}
     slots = food.list_slots()
     names = [sl["name"] for sl in slots]
     slots += [{"id": None, "name": m, "time": ""} for m in entries["meal"].unique() if m not in names]  # meals you've since removed
@@ -144,7 +145,8 @@ def log_view() -> None:
                 with st.container(horizontal=True, vertical_alignment="center", wrap=False):
                     st.markdown(f"{r['name']}  \n:gray[{r['grams']:.0f} g · {r['kcal']:.0f} kcal · P {r['protein_g']:.0f} · C {r['carb_g']:.0f} · F {r['fat_g']:.0f}]", width="stretch")
                     with st.popover("", icon=":material/edit:", type="tertiary", key=f"pop_{r['id']}"):
-                        st.number_input("Grams", 1.0, 5000.0, float(round(r["grams"], 1)), step=10.0, key=f"eg_{r['id']}",
+                        pieces, step = food.portion(r["grams"], library.get(r["name"]))
+                        st.number_input(f"Grams ({pieces})" if pieces else "Grams", 1.0, 5000.0, float(round(r["grams"], 1)), step=step, key=f"eg_{r['id']}",
                                         on_change=change_amount, args=(int(r["id"]),))
                         st.button("Delete", icon=":material/delete:", key=f"del_food_{r['id']}", on_click=delete_logged, args=(int(r["id"]),))
             if slot["id"] is not None:
@@ -265,8 +267,9 @@ def meals_view() -> None:
             b.time_input("Time", time.fromisoformat(slot["time"]) if slot["time"] else None, key=f"st_{sid}", on_change=rename_slot, args=(sid,))
             for item in items:
                 with st.container(horizontal=True, vertical_alignment="bottom", wrap=False):
-                    label = item["food_name"] + (" (deleted food)" if item["missing"] else f" · {item['kcal']:.0f} kcal")
-                    st.number_input(f"{label} — grams", 0.0, 5000.0, float(item["grams"]), step=10.0, key=f"pi_{item['id']}",
+                    pieces = f" · {item['pieces']}" if item["pieces"] else ""
+                    label = item["food_name"] + (" (deleted food)" if item["missing"] else f"{pieces} · {item['kcal']:.0f} kcal")
+                    st.number_input(f"{label} — grams", 0.0, 5000.0, float(item["grams"]), step=item["step"], key=f"pi_{item['id']}",
                                     on_change=change_item, args=(int(item["id"]),))
                     st.button("", icon=":material/close:", key=f"pr_{item['id']}", type="tertiary", on_click=remove_item, args=(int(item["id"]),))
             c, d = st.columns([2, 1], wrap=False, vertical_alignment="bottom")
