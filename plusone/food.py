@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import pandas as pd
+from sqlalchemy.exc import IntegrityError
 
 from plusone import calc, db, foods_seed, store
 
@@ -157,6 +158,8 @@ def sync_starter_recipes() -> int:
             save_recipe(name, items, cooked_g=sum(g for _, g in items), servings=1)
             added += 1
         except ValueError:  # an ingredient was deleted or renamed; leave the dish out rather than guess
+            continue
+        except IntegrityError:  # another session added it a moment ago
             continue
     return added
 

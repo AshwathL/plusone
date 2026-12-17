@@ -6,8 +6,17 @@ from plusone import db, food, ui
 st.set_page_config(page_icon="assets/icon.svg", layout="centered", initial_sidebar_state="collapsed")
 
 ui.gate()
-db.engine()  # create tables and seed the exercise and food libraries once per server
-food.sync_starter_recipes()
+
+
+@st.cache_resource(show_spinner="Setting up your database…")
+def prepare_database() -> bool:
+    """Create tables and seed the exercise and food libraries and starter dishes once per server process."""
+    db.engine()
+    food.sync_starter_recipes()
+    return True
+
+
+prepare_database()
 st.logo("assets/logo.svg", icon_image="assets/icon.svg")
 
 page = st.navigation(

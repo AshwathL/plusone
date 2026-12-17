@@ -333,3 +333,13 @@ def test_save_meal_as_food_from_the_log_screen(tmp_db):
     at.button(key="asfood_btn_Breakfast").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert food.get_food(fid("Two idli"))["serving_g"] == 90
+
+
+def test_starter_recipes_survive_two_sessions_adding_them_at_once(tmp_db, monkeypatch):
+    food.sync_starter_recipes()
+    before = len(food.list_foods())
+    real = food._food_by_name
+    monkeypatch.setattr(food, "_food_by_name", lambda name: None)  # the other session hadn't finished when this one looked
+    assert food.sync_starter_recipes() == 0  # the duplicate is skipped, not raised
+    monkeypatch.setattr(food, "_food_by_name", real)
+    assert len(food.list_foods()) == before
