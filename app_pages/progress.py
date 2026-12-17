@@ -20,7 +20,7 @@ def week_start(days: pd.Series) -> pd.Series:
 
 # --------------------------------------------------------------------------- #
 if view == "Overview":
-    frame = frame.assign(volume=frame["weight_kg"] * frame["reps"], week=week_start(frame["day"]))
+    frame = frame.assign(volume=frame["load_kg"] * frame["reps"], week=week_start(frame["day"]))
     this_week = pd.Timestamp(ui.today()) - pd.Timedelta(days=ui.today().weekday())
     last_week = this_week - pd.Timedelta(days=7)
     cur = frame[frame["week"] == this_week]

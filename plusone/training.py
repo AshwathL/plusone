@@ -64,7 +64,9 @@ def suggest_next(
     lowest = min(at_top)
     if lowest < rep_min:
         return Suggestion(top_weight, rep_min, f"Last time dipped under {rep_min} reps. Repeat the weight and rebuild.")
-    if lowest >= rep_max:  # only reachable with rule="above" (or too few sets): the top is reached, so go one past it
+    if lowest >= need:  # beat the range on every logged set, but fewer sets than planned: can't tell yet, so repeat it fully
+        return Suggestion(top_weight, lowest, f"You got {lowest} reps. Do all {target_sets} sets at this weight to unlock more {'assistance removed' if assisted else 'weight'}.")
+    if lowest >= rep_max:  # only reachable with rule="above": the top is reached, so go one past it
         return Suggestion(top_weight, need, f"At the top of the range. Get {need} reps on every set to unlock more {'assistance removed' if assisted else 'weight'}.")
     return Suggestion(top_weight, min(need, lowest + 1), "Same weight; beat last session by one rep on your weakest set.")
 

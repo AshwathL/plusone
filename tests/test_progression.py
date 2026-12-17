@@ -101,3 +101,10 @@ def test_train_screen_keeps_target_marks_zone_and_says_next_time(tmp_db):
     store.log_set(wid, int(store.workout_exercises(wid)["id"].iloc[0]), bench, 60.0, 13, False)
     at.run()
     assert any("Next time: 62.5 kg × 8+" in i.value for i in at.info)  # 13 on both sets: weight goes up
+
+
+def test_never_suggests_fewer_reps_than_you_just_did():
+    far_above = ex([(10, 25)])  # one set of 25 on an 8-12 exercise planned for 3 sets
+    assert (far_above.weight_kg, far_above.reps, far_above.increased) == (10, 25, False)
+    assert "all 3 sets" in far_above.reason
+    assert ex([(10, 25), (10, 25), (10, 25)]).increased  # all three sets beat it: add weight

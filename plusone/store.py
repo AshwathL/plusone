@@ -427,7 +427,7 @@ def recent_workouts(limit: int = 20) -> pd.DataFrame:
     return db.query(
         """
         SELECT w.id, w.name, w.day, w.started_at, w.finished_at, w.notes,
-               COALESCE(SUM(CASE WHEN s.warmup = 0 THEN s.weight_kg * s.reps END), 0) AS volume,
+               COALESCE(SUM(CASE WHEN s.warmup = 0 AND s.weight_kg > 0 THEN s.weight_kg * s.reps END), 0) AS volume,
                COUNT(CASE WHEN s.warmup = 0 THEN s.id END) AS n_sets
         FROM workouts w LEFT JOIN sets s ON s.workout_id = w.id
         WHERE w.finished_at IS NOT NULL
@@ -507,6 +507,79 @@ def move_body_entry(entry_id: int, new_day: date) -> None:
     if not clash.empty:
         raise ValueError(f"You already have an entry on {new_day:%d %b %Y}. Delete or edit that one first.")
     db.execute("UPDATE body_log SET day = :d WHERE id = :id", d=new_day.isoformat(), id=entry_id)
+
+
+LB_PER_KG = 2.20462262185
+
+
+def _rep_range(typical_reps: float) -> tuple[int, int]:
+    """A rep range that fits what you actually do, for routines created from imported history."""
+    for limit, rng in ((12, (8, 12)), (15, (12, 15)), (20, (15, 20))):
+        if typical_reps <= limit:
+            return rng
+    return 20, 25
+
+
+def import_history(lifts: pd.DataFrame, body: pd.DataFrame, lift_unit: str = "lb", body_unit: str = "kg") -> dict[str, int]:
+    """Save a reviewed spreadsheet preview (see ``sheet_import``). Safe to repeat: a workout that already exists
+    for the same routine and day is skipped. Weights are converted to kg."""
+
+    def to_kg(value: float, unit: str) -> float:
+        return float(value) / LB_PER_KG if unit == "lb" else float(value)
+
+    counts = dict.fromkeys(("workouts", "sets", "new_exercises", "new_routines", "skipped_workouts", "weigh_ins"), 0)
+    lifts = lifts[lifts["Import"].astype(bool)] if not lifts.empty else lifts
+    if not lifts.empty:
+        known = {str(n).lower(): int(i) for n, i in zip(list_exercises()["name"], list_exercises()["id"], strict=True)}
+        for _, row in lifts.drop_duplicates("Exercise").iterrows():
+            if str(row["Exercise"]).lower() not in known:
+                known[str(row["Exercise"]).lower()] = db.insert_row(
+                    db.exercises, name=str(row["Exercise"]).strip(), muscle=row.get("_muscle") or "Other",
+                    equipment=row.get("_equipment") or "Other", increment_kg=2.5, is_custom=1,
+                )
+                counts["new_exercises"] += 1
+        routines = {str(n).lower(): int(i) for n, i in zip(list_routines()["name"], list_routines()["id"], strict=True)}
+        for name, group in lifts.groupby("Routine", sort=False):
+            if str(name).lower() not in routines:
+                rid = create_routine(str(name))
+                routines[str(name).lower()] = rid
+                counts["new_routines"] += 1
+                for ex_name in group["Exercise"].drop_duplicates():
+                    lo, hi = _rep_range(group.loc[group["Exercise"] == ex_name, "Reps"].median())
+                    add_to_routine(rid, known[str(ex_name).lower()], 3, lo, hi, 90)
+        for (day, name), group in lifts.groupby(["Date", "Routine"], sort=True):
+            iso = pd.Timestamp(day).date().isoformat()
+            if not db.query("SELECT id FROM workouts WHERE day = :d AND LOWER(name) = :n", d=iso, n=str(name).lower()).empty:
+                counts["skipped_workouts"] += 1
+                continue
+            rid = routines[str(name).lower()]
+            planned = routine_exercises(rid).set_index("exercise_id")
+            started = pd.Timestamp(group["_stamp"].iloc[0]).to_pydatetime().replace(tzinfo=None)
+            wid = db.insert_row(
+                db.workouts, routine_id=rid, name=str(name), day=iso, started_at=started.strftime("%Y-%m-%dT%H:%M:%S"),
+                finished_at=(started + pd.Timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S"), notes="Imported from a spreadsheet.",
+            )
+            counts["workouts"] += 1
+            for position, (ex_name, sets) in enumerate(group.groupby("Exercise", sort=False)):
+                ex_id = known[str(ex_name).lower()]
+                plan = planned.loc[ex_id] if ex_id in planned.index else None
+                we = db.insert_row(
+                    db.workout_exercises, workout_id=wid, exercise_id=ex_id, position=position,
+                    sets=int(plan["sets"]) if plan is not None else 3, rep_min=int(plan["rep_min"]) if plan is not None else 8,
+                    rep_max=int(plan["rep_max"]) if plan is not None else 12, rest_sec=int(plan["rest_sec"]) if plan is not None else 90,
+                )
+                for n, (_, s) in enumerate(sets.iterrows(), start=1):
+                    db.insert_row(
+                        db.sets, workout_id=wid, workout_exercise_id=we, exercise_id=ex_id, set_no=n,
+                        weight_kg=to_kg(s["Weight"], lift_unit), reps=int(s["Reps"]), warmup=0, created_at=started.strftime("%Y-%m-%dT%H:%M:%S"),
+                    )
+                    counts["sets"] += 1
+    if not body.empty:
+        for _, row in body[body["Import"].astype(bool)].iterrows():
+            bf = None if pd.isna(row["Body fat %"]) else float(row["Body fat %"])
+            save_body_entry(pd.Timestamp(row["Date"]).date(), to_kg(row["Weight"], body_unit), bf, "manual" if bf else None)
+            counts["weigh_ins"] += 1
+    return counts
 
 
 def delete_body_entries(ids: list[int]) -> None:

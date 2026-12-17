@@ -4,7 +4,7 @@ import zipfile
 import pandas as pd
 import streamlit as st
 
-from plusone import db, store, ui
+from plusone import db, sheet_import, store, ui
 
 settings = store.get_settings()
 
@@ -81,6 +81,81 @@ if upload is not None:
             st.error(f"Couldn't restore: {e}", icon=":material/error:")
         else:
             st.success(f"Restored {counts.get('sets', 0):,} sets and {counts.get('body_log', 0):,} body entries.", icon=":material/check_circle:")
+
+# --- import history ------------------------------------------------------- #
+def load_preview(data: bytes) -> None:
+    sheets = sheet_import.read_workbook(data)
+    lifts, body = sheet_import.parse_lifts(sheets), sheet_import.parse_body(sheets)
+    if lifts.empty and body.empty:
+        raise ValueError("Couldn't find any workouts or weigh-ins in it. Each tab needs a Date column, then a weight and a Reps column per exercise.")
+    st.session_state.imp_lifts, st.session_state.imp_body = lifts, body
+    st.session_state.imp_body_unit = sheet_import.guess_body_unit(body)
+
+
+def fetch_preview() -> None:
+    try:
+        load_preview(sheet_import.fetch_google_sheet(st.session_state.imp_url))
+    except ValueError as e:
+        st.session_state.pop("imp_lifts", None)
+        st.toast(str(e), icon=":material/error:")
+
+
+def run_import(lifts: pd.DataFrame, body: pd.DataFrame) -> None:
+    result = store.import_history(lifts, body, st.session_state.imp_lift_unit, st.session_state.imp_body_unit)
+    for key in ("imp_lifts", "imp_body"):
+        st.session_state.pop(key, None)
+    st.session_state.imp_result = result
+
+
+with st.expander("Import history from a spreadsheet", icon=":material/upload_file:"):
+    st.caption("Bring in past workouts and weigh-ins from a Google Sheet (shared as 'anyone with the link can view') or an .xlsx file. "
+               "You'll see everything first and can fix or skip rows before anything is saved.")
+    if result := st.session_state.pop("imp_result", None):
+        st.success(
+            f"Imported {result['workouts']} workouts ({result['sets']} sets), {result['weigh_ins']} weigh-ins, "
+            f"{result['new_exercises']} new exercises and {result['new_routines']} new routines. "
+            f"{result['skipped_workouts']} workouts were already there and were skipped.", icon=":material/check_circle:",
+        )
+    st.text_input("Google Sheets link", key="imp_url", placeholder="https://docs.google.com/spreadsheets/d/…")
+    st.button("Load from link", icon=":material/cloud_download:", key="imp_fetch", on_click=fetch_preview, disabled=not st.session_state.get("imp_url"))
+    uploaded = st.file_uploader("…or upload an .xlsx", type="xlsx", key="imp_file")
+    if uploaded is not None and st.button("Load file", icon=":material/upload_file:", key="imp_load_file"):
+        try:
+            load_preview(uploaded.getvalue())
+        except ValueError as e:
+            st.error(str(e), icon=":material/error:")
+
+    lifts, body = st.session_state.get("imp_lifts"), st.session_state.get("imp_body")
+    if lifts is not None and body is not None:
+        st.segmented_control("Lift weights are in", ["lb", "kg"], default="lb", required=True, key="imp_lift_unit")
+        if not lifts.empty:
+            options = sorted(set(store.list_exercises()["name"]) | set(lifts["Exercise"]))
+            check = int((lifts["Note"] != "").sum())
+            st.markdown(f"**Workouts:** {len(lifts)} entries over {lifts['Date'].nunique()} days" + (f", {check} to check (see Note)" if check else ""))
+            edited_lifts = st.data_editor(
+                lifts, key="imp_editor", hide_index=True, num_rows="fixed", column_order=sheet_import.COLUMNS,
+                disabled=["Date", "Routine", "Sheet column", "Note"],
+                column_config={
+                    "Date": st.column_config.DateColumn(format="DD MMM YY"),
+                    "Exercise": st.column_config.SelectboxColumn(options=options, required=True),
+                    "Weight": st.column_config.NumberColumn(help="Assisted exercises are negative"),
+                    "Reps": st.column_config.NumberColumn(min_value=1, step=1),
+                },
+                alt="Preview of workout rows to import: tick or untick, fix the exercise, weight and reps",
+            )
+        else:
+            edited_lifts = lifts
+        if not body.empty:
+            st.segmented_control("Body weight in the sheet is in", ["kg", "lb"], default=st.session_state.imp_body_unit, required=True, key="imp_body_unit")
+            st.markdown("**Weigh-ins** (an entry on the same date is replaced)")
+            edited_body = st.data_editor(
+                body, key="imp_body_editor", hide_index=True, num_rows="fixed", disabled=["Date"],
+                column_config={"Date": st.column_config.DateColumn(format="DD MMM YY")},
+                alt="Preview of weigh-ins to import",
+            )
+        else:
+            edited_body = body
+        st.button("Import ticked rows", type="primary", icon=":material/done_all:", key="imp_go", on_click=run_import, args=(edited_lifts, edited_body))
 
 st.markdown("#### About")
 st.caption("PlusOne · progressive overload, body composition and macros in one place.")

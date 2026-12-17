@@ -50,7 +50,7 @@ def finish(workout_id: int) -> None:
         "name": wo.get("name", "Workout"),
         "minutes": minutes,
         "sets": int(len(working)),
-        "volume_kg": float((working["weight_kg"] * working["reps"]).sum()),
+        "volume_kg": float((working["weight_kg"].clip(lower=0) * working["reps"]).sum()),  # assistance isn't lifted weight
         "prs": prs,
     }
     st.session_state.rest_until = None
