@@ -90,6 +90,7 @@ def load_preview(data: bytes) -> None:
     if lifts.empty and body.empty:
         raise ValueError("Couldn't find any workouts or weigh-ins in it. Each tab needs a Date column, then a weight and a Reps column per exercise.")
     st.session_state.imp_lifts, st.session_state.imp_body = lifts, body
+    st.session_state.imp_gen = st.session_state.get("imp_gen", 0) + 1  # fresh dropdowns for a freshly loaded sheet
     st.session_state.imp_body_unit = sheet_import.guess_body_unit(body)
 
 
@@ -133,11 +134,27 @@ with st.expander("Import history from a spreadsheet", icon=":material/upload_fil
     if lifts is not None and body is not None:
         st.segmented_control("Lift weights are in", ["lb", "kg"], default="lb", required=True, key="imp_lift_unit")
         if not lifts.empty:
-            options = sorted(set(store.list_exercises()["name"]) | set(lifts["Exercise"]))
+            library, routine_map = store.import_context()
+            choices = sheet_import.column_choices(lifts)
+            st.markdown("**Match columns to exercises**")
+            st.caption("Pick the exercise each sheet column belongs to. Ones already in that routine are listed first. "
+                       "A name marked (new) will be added to your library.")
+            mapping: dict[tuple[str, str], str] = {}
+            for n, c in enumerate(choices.itertuples()):
+                in_routine = routine_map.get(str(c.Routine).lower(), [])
+                names = [*in_routine, *sorted(set(library) - set(in_routine))]
+                if c.Exercise not in names:
+                    names.insert(0, c.Exercise)
+                mapping[(c.Routine, c._2)] = st.selectbox(
+                    f"{c.Routine}: “{c._2}”", names, index=names.index(c.Exercise), key=f"imp_map_{st.session_state.get('imp_gen', 0)}_{n}",
+                    format_func=lambda x, r=in_routine: x + (" (new)" if x not in library else " ✓ in routine" if x in r else ""),
+                )
+            lifts = sheet_import.apply_mapping(lifts, mapping)
+            options = sorted(set(library) | set(lifts["Exercise"]))
             check = int((lifts["Note"] != "").sum())
             st.markdown(f"**Workouts:** {len(lifts)} entries over {lifts['Date'].nunique()} days" + (f", {check} to check (see Note)" if check else ""))
             edited_lifts = st.data_editor(
-                lifts, key="imp_editor", hide_index=True, num_rows="fixed", column_order=sheet_import.COLUMNS,
+                lifts, key=f"imp_editor_{st.session_state.get('imp_gen', 0)}_{abs(hash(tuple(mapping.items())))}", hide_index=True, num_rows="fixed", column_order=sheet_import.COLUMNS,
                 disabled=["Date", "Routine", "Sheet column", "Note"],
                 column_config={
                     "Date": st.column_config.DateColumn(format="DD MMM YY"),

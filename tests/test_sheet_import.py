@@ -156,3 +156,36 @@ def test_redoing_an_import_replaces_the_earlier_one_but_not_your_own_workouts(tm
 
     ids = db.query("SELECT id FROM workouts")["id"].tolist()
     assert len(ids) == 6 and own in ids  # your own workout is still there
+
+
+def test_you_can_point_a_sheet_column_at_any_exercise(tmp_db):
+    mine = store.add_exercise("my odd name for rows", "Back", "Machine", 5)
+    rid = store.create_routine("back and biceps")
+    store.add_to_routine(rid, mine, 2, 8, 12, 90)
+    lifts = sheet_import.parse_lifts(workbook())
+    choices = sheet_import.column_choices(lifts)
+    assert {"Routine", "Sheet column", "Exercise"} == set(choices.columns) and len(choices) == lifts[["Routine", "Sheet column"]].drop_duplicates().shape[0]
+    mapped = sheet_import.apply_mapping(lifts, {("Back and biceps", "bb curls"): "my odd name for rows"})
+    curls = mapped[(mapped["Routine"] == "Back and biceps") & (mapped["Sheet column"] == "bb curls")]
+    assert set(curls["Exercise"]) == {"my odd name for rows"}
+    assert mapped[mapped["Sheet column"] == "Back squats"]["Exercise"].tolist().count("Leg Press") == 1  # a cell that named leg press keeps it
+    store.import_history(mapped, pd.DataFrame(), "lb", "kg")
+    assert store.sets_frame().query("name == 'my odd name for rows'")["reps"].tolist() == [10, 12]
+
+
+def test_settings_page_shows_a_dropdown_per_column_and_uses_your_choice(tmp_db):
+    mine = store.add_exercise("my odd name for rows", "Back", "Machine", 5)
+    sheets = workbook()
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.switch_page("app_pages/settings.py").run()
+    lifts = sheet_import.parse_lifts(sheets, *store.import_context())
+    at.session_state["imp_lifts"], at.session_state["imp_body"] = lifts, sheet_import.parse_body(sheets)
+    at.session_state["imp_body_unit"] = "kg"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    boxes = [s for s in at.selectbox if "bb curls" in s.label]
+    assert len(boxes) == 1
+    boxes[0].select("my odd name for rows").run()
+    next(b for b in at.button if b.key == "imp_go").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert store.sets_frame().query("name == 'my odd name for rows'")["reps"].tolist() == [10, 12]

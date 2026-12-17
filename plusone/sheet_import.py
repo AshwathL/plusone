@@ -167,9 +167,9 @@ def parse_lifts(
                 rows.append({
                     "Import": weight is not None and reps is not None and reps > 0, "Date": day.normalize(), "Routine": str(tab).strip(),
                     "Sheet column": str(header).strip(), "Exercise": name, "Weight": weight, "Reps": None if reps is None else int(round(reps)),
-                    "Note": "; ".join(notes), "_muscle": muscle, "_equipment": equipment, "_stamp": day,
+                    "Note": "; ".join(notes), "_muscle": muscle, "_equipment": equipment, "_stamp": day, "_default": default[0],
                 })
-    out = pd.DataFrame(rows, columns=[*COLUMNS, "_muscle", "_equipment", "_stamp"])
+    out = pd.DataFrame(rows, columns=[*COLUMNS, "_muscle", "_equipment", "_stamp", "_default"])
     return out.sort_values(["Date", "Routine"]).reset_index(drop=True) if not out.empty else out
 
 
@@ -192,3 +192,23 @@ def parse_body(sheets: dict[str, pd.DataFrame]) -> pd.DataFrame:
 def guess_body_unit(body: pd.DataFrame) -> str:
     """A body weight under ~120 is almost certainly kg (an adult weighing 80 lb is not realistic)."""
     return "kg" if not body.empty and body["Weight"].max() <= 120 else "lb"
+
+
+def column_choices(lifts: pd.DataFrame) -> pd.DataFrame:
+    """One row per (routine, sheet column) with the exercise it was matched to; the screen lets you change each."""
+    if lifts.empty:
+        return pd.DataFrame(columns=["Routine", "Sheet column", "Exercise"])
+    first = lifts.drop_duplicates(["Routine", "Sheet column"])
+    return first.assign(Exercise=first["_default"])[["Routine", "Sheet column", "Exercise"]].reset_index(drop=True)
+
+
+def apply_mapping(lifts: pd.DataFrame, mapping: dict[tuple[str, str], str]) -> pd.DataFrame:
+    """Point every row of a sheet column at the exercise you chose. Rows whose cell named something specific
+    (like "Lp 230" for leg press) keep the exercise that cell named."""
+    if lifts.empty or not mapping:
+        return lifts
+    out = lifts.copy()
+    for (routine, column), exercise in mapping.items():
+        rows = (out["Routine"] == routine) & (out["Sheet column"] == column) & (out["Exercise"] == out["_default"])
+        out.loc[rows, "Exercise"] = exercise
+    return out
