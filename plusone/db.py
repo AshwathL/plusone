@@ -188,8 +188,9 @@ def database_url() -> str:
     if not url:
         return f"sqlite:///{DEFAULT_SQLITE}"
     url = url.strip()
-    if url.startswith("postgres://"):  # the older spelling some hosts still print
-        url = "postgresql://" + url.removeprefix("postgres://")
+    for prefix in ("postgres://", "postgresql://"):  # name the driver we install; SQLAlchemy may default to another
+        if url.startswith(prefix):
+            url = "postgresql+psycopg2://" + url.removeprefix(prefix)
     return url
 
 
