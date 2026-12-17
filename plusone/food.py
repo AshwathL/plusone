@@ -45,6 +45,8 @@ def add_food(name: str, per100: dict[str, float], serving_name: str = "serving",
     name = name.strip()
     if not name:
         raise ValueError("Give the food a name.")
+    if len(name) > 120:
+        raise ValueError("That name is too long (120 characters at most).")
     if _food_by_name(name):
         raise ValueError(f"'{name}' already exists. Pick a different name.")
     if serving_g <= 0:
@@ -52,7 +54,7 @@ def add_food(name: str, per100: dict[str, float], serving_name: str = "serving",
     values = {n: max(float(per100.get(n, 0.0)), 0.0) for n in NUTRIENTS}
     if values["protein_g"] + values["carb_g"] + values["fat_g"] > 101:
         raise ValueError("Protein + carbs + fat can't exceed 100 g per 100 g. Check the numbers and what they're per.")
-    return db.insert_row(db.foods, name=name, category=category, serving_name=serving_name.strip() or "serving",
+    return db.insert_row(db.foods, name=name, category=category, serving_name=serving_name.strip()[:40] or "serving",
                          serving_g=float(serving_g), source=source, **values)
 
 
@@ -75,6 +77,8 @@ def rename_food(food_id: int, new_name: str) -> None:
     old = str(get_food(food_id)["name"])
     if not new_name:
         raise ValueError("Give the food a name.")
+    if len(new_name) > 120:
+        raise ValueError("That name is too long (120 characters at most).")
     if new_name == old:
         return
     other = _food_by_name(new_name)
@@ -111,6 +115,8 @@ def save_recipe(name: str, items: list[tuple[str, float]], cooked_g: float, serv
     name = name.strip()
     if not name:
         raise ValueError("Give the recipe a name.")
+    if len(name) > 120:
+        raise ValueError("That name is too long (120 characters at most).")
     if not items:
         raise ValueError("Add at least one ingredient.")
     if cooked_g <= 0 or servings <= 0:
@@ -400,7 +406,7 @@ def update_food(food_id: int, per100: dict[str, float], serving_name: str, servi
     source = "custom" if get_food(food_id)["source"] == "estimate" else get_food(food_id)["source"]
     with db.engine().begin() as conn:
         conn.execute(db.foods.update().where(db.foods.c.id == food_id).values(
-            serving_name=serving_name.strip() or "serving", serving_g=float(serving_g), source=source, **values))
+            serving_name=serving_name.strip()[:40] or "serving", serving_g=float(serving_g), source=source, **values))
 
 
 # --- energy ----------------------------------------------------------------- #

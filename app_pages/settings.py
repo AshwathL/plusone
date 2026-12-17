@@ -61,8 +61,8 @@ st.caption(f"{n_sets:,} sets and {n_days:,} body entries stored in {db.backend_n
 if db.backend_name().startswith("SQLite"):
     st.info(
         "Your data lives in a file next to the app. On a host with a temporary disk (such as Streamlit Community Cloud) "
-        "that file is wiped whenever the app restarts or redeploys, so download a backup after each workout week "
-        "and restore it below if that ever happens.",
+        "that file can be wiped when the app restarts or redeploys, so download a backup after each workout week "
+        "and restore it below if that ever happens. Adding a free Postgres database (see the README) keeps it safe.",
         icon=":material/storage:", title="Where is my data?",
     )
 

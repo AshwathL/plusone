@@ -44,8 +44,18 @@ which Settings warns about.
 
 ## Your data and backups
 
-SQLite is a file, and hosts like Streamlit Community Cloud wipe their disk whenever the app restarts or redeploys.
-**Download a backup from Settings regularly** and use *Restore from a backup* there to bring everything back.
+By default data is a SQLite file. Hosts like Streamlit Community Cloud can wipe their disk whenever the app restarts or
+redeploys, so for a durable copy either **download a backup from Settings regularly** (and use *Restore from a backup*
+to bring everything back) or point the app at a free hosted Postgres such as Supabase:
+
+1. In Supabase create a project (the Free plan allows two active projects; a free project pauses after about a week of
+   no activity, so open the app now and then).
+2. *Connect* → **Session pooler** → copy the URI and put your database password in it. Use the pooler, not the direct
+   connection: the direct host is IPv6-only and Streamlit Cloud can't reach it.
+3. In the host's *Secrets* add one line, `database_url = "postgresql://postgres.<ref>:<password>@<pooler-host>:5432/postgres"`.
+   The app creates its tables, turns on row-level security for them (so the project's public web API can't read your
+   data) and uses that database from then on.
+4. Move your existing data over: *Settings → Download backup* **before** adding the secret, then *Restore* after.
 
 ## Deploy on Streamlit Community Cloud
 

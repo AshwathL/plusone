@@ -632,6 +632,11 @@ def import_tables(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
         for name in present:
             if prepared[name]:
                 conn.execute(db.insert(db.metadata.tables[name]), prepared[name])
+            if conn.dialect.name == "postgresql" and "id" in db.metadata.tables[name].columns:
+                # rows came with their own ids, so move the id counter past them or the next insert would collide
+                conn.execute(db.text(
+                    f"SELECT setval(pg_get_serial_sequence('\"{name}\"', 'id'), COALESCE(MAX(id), 1), COUNT(*) > 0) FROM \"{name}\""
+                ))
     db.sync_seed_exercises()  # an older backup may predate newer built-in exercises
     db.sync_seed_foods()
     return {name: len(rows) for name, rows in prepared.items()}

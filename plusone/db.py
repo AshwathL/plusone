@@ -177,7 +177,7 @@ day_log = Table(
 def database_url() -> str:
     """Env var DATABASE_URL, then Streamlit secret ``database_url``, else a local SQLite file.
 
-    Any other database needs its own driver installed (``uv add <driver>``); only SQLite is tested.
+    Postgres (for example Supabase's session pooler string) works through psycopg2.
     """
     url = os.environ.get("DATABASE_URL")
     if not url:
@@ -187,11 +187,14 @@ def database_url() -> str:
             url = None
     if not url:
         return f"sqlite:///{DEFAULT_SQLITE}"
+    url = url.strip()
+    if url.startswith("postgres://"):  # the older spelling some hosts still print
+        url = "postgresql://" + url.removeprefix("postgres://")
     return url
 
 
 def backend_name() -> str:
-    return "SQLite (local file)" if database_url().startswith("sqlite") else "an external database"
+    return "SQLite (local file)" if database_url().startswith("sqlite") else "Postgres"
 
 
 @st.cache_resource(show_spinner=False)
@@ -210,6 +213,12 @@ def engine() -> Engine:
     else:
         eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
     metadata.create_all(eng)
+    if eng.dialect.name == "postgresql":
+        # Supabase publishes every table in the public schema through its web API. Row-level security with no policies
+        # shuts that door; this app connects as the database owner, which is not affected by it.
+        with eng.begin() as conn:
+            for table in metadata.sorted_tables:
+                conn.execute(text(f'ALTER TABLE "{table.name}" ENABLE ROW LEVEL SECURITY'))
     sync_seed_exercises(eng)
     sync_seed_foods(eng)
     return eng
