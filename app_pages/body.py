@@ -222,9 +222,9 @@ else:
         }
     )
     edited = st.data_editor(
-        editor_df, key="body_editor", hide_index=True, disabled=["Date"], num_rows="fixed",
+        editor_df, key="body_editor", hide_index=True, num_rows="fixed",
         column_config={
-            "Date": st.column_config.DateColumn(format="DD MMM YY"),
+            "Date": st.column_config.DateColumn(format="DD MMM YY", max_value=today, help="Double-click to correct the date of an entry."),
             "Body fat %": st.column_config.NumberColumn(min_value=3.0, max_value=60.0, format="%.1f"),
             "Calories": st.column_config.NumberColumn(min_value=0, max_value=10000, format="%d"),
             "Delete": st.column_config.CheckboxColumn(width="small"),
@@ -240,6 +240,12 @@ else:
             if change.get("Delete"):
                 to_delete.append(int(row["id"]))
                 continue
+            if change.get("Date"):
+                try:
+                    store.move_body_entry(int(row["id"]), date.fromisoformat(str(change["Date"])[:10]))
+                except ValueError as e:
+                    st.toast(str(e), icon=":material/error:")
+                    continue
             w = change.get(f"Weight ({units.label})", units.disp(row["weight_kg"]))
             bf = change.get("Body fat %", row["bf_pct"])
             cal = change.get("Calories", row["calories"])

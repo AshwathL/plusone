@@ -69,6 +69,16 @@ def change_amount(entry_id: int) -> None:
         toast_error(e)
 
 
+def save_meal_as_food(day: date, meal: str, key: str) -> None:
+    try:
+        food.recipe_from_meal(day, meal, st.session_state[key])
+    except ValueError as e:
+        toast_error(e)
+        return
+    st.toast(f"Saved as '{st.session_state[key].strip()}'. Search for it when you add food.", icon=":material/check:")
+    st.session_state[key] = ""
+
+
 def move_logged(entry_id: int) -> None:
     food.move_entry(entry_id, st.session_state[f"mv_{entry_id}"], st.session_state[f"md_{entry_id}"])
     forget(f"eg_{entry_id}", f"mv_{entry_id}", f"md_{entry_id}")
@@ -115,6 +125,8 @@ def log_view() -> None:
         if fid is not None:
             item = foods.loc[fid]
             serving = f"{item['serving_name']} ({item['serving_g']:.0f} g)"
+            if "(raw)" in item["name"].lower() or "(cooked)" in item["name"].lower():
+                st.caption(f":material/scale: Weigh it **{'before' if '(raw)' in item['name'].lower() else 'after'} cooking** for this one.")
             st.caption(f"Per {serving}: {item['kcal'] * item['serving_g'] / 100:.0f} kcal · P {item['protein_g'] * item['serving_g'] / 100:.0f} g · "
                        f"C {item['carb_g'] * item['serving_g'] / 100:.0f} g · F {item['fat_g'] * item['serving_g'] / 100:.0f} g"
                        + (" · estimated values" if item["source"] == "estimate" else ""))
@@ -158,9 +170,15 @@ def log_view() -> None:
                         st.selectbox("Meal", meals, index=meals.index(r["meal"]), key=f"mv_{r['id']}", on_change=move_logged, args=(int(r["id"]),))
                         st.date_input("Day", day, max_value=today, format="DD/MM/YYYY", key=f"md_{r['id']}", on_change=move_logged, args=(int(r["id"]),))
                         st.button("Delete", icon=":material/delete:", key=f"del_food_{r['id']}", on_click=delete_logged, args=(int(r["id"]),))
-            if slot["id"] is not None:
-                st.button("Save as my usual " + slot["name"].lower(), key=f"keep_{slot['id']}", type="tertiary", icon=":material/bookmark:",
-                          on_click=keep_meal, args=(day, int(slot["id"])))
+            with st.container(horizontal=True):
+                if slot["id"] is not None:
+                    st.button("Save as my usual " + slot["name"].lower(), key=f"keep_{slot['id']}", type="tertiary", icon=":material/bookmark:",
+                              on_click=keep_meal, args=(day, int(slot["id"])))
+                with st.popover("Save as one food", icon=":material/restaurant_menu:", type="tertiary"):
+                    st.caption("Turns everything above into a single food, like \"Bread omelette\", that you can log in one go.")
+                    key = f"asfood_{slot['name']}"
+                    st.text_input("Name", key=key, placeholder="e.g. Bread omelette")
+                    st.button("Save food", icon=":material/save:", key=f"asfood_btn_{slot['name']}", on_click=save_meal_as_food, args=(day, slot["name"], key))
 
     # --- water -------------------------------------------------------------- #
     info = food.day_info(day)
@@ -250,8 +268,8 @@ def save_goal(key: str) -> None:
     store.set_settings(**{key: int(st.session_state[f"{key}_w"])})
 
 
-def use_template() -> None:
-    food.apply_meal_template()
+def use_template(index: int) -> None:
+    food.apply_meal_template(index)
     forget("sn_", "st_", "pf_", "pg_", "pi_")
     st.toast("Meal plan and targets loaded.", icon=":material/check:")
 
@@ -300,11 +318,16 @@ def meals_view() -> None:
         st.number_input("Daily step goal", 0, 50000, int(settings["step_goal"]), step=500, key="step_goal_w", on_change=save_goal, args=("step_goal",))
 
     with st.expander("Start from a ready-made plan", icon=":material/auto_awesome:", expanded=not totals["kcal"]):
-        t = food.MEAL_TEMPLATE["targets"]
-        st.markdown(f"**{food.MEAL_TEMPLATE['name']}**")
-        st.caption(f"Breakfast, lunch, pre-workout and dinner, with targets of {t['manual_protein_g']:g} g protein, {t['manual_carb_g']:g} g carbs and {t['manual_fat_g']:g} g fat. "
-                   "It replaces your meals and targets, not your food history.")
-        st.button("Use this plan", icon=":material/add:", key="use_template", on_click=use_template)
+        for n, template in enumerate(food.MEAL_TEMPLATES):
+            st.markdown(f"**{template['name']}**")
+            names = ", ".join(m[0] for m in template["meals"])
+            if template["targets"]:
+                t = template["targets"]
+                st.caption(f"{names}. Sets your targets to {t['manual_protein_g']:g} g protein, {t['manual_carb_g']:g} g carbs, {t['manual_fat_g']:g} g fat.")
+            else:
+                st.caption(f"{names}. Uses the dishes under Recipes, so edit those to match how you cook (especially the oil). Your targets stay as they are.")
+            st.button("Use this plan", icon=":material/add:", key=f"use_template_{n}", on_click=use_template, args=(n,))
+        st.caption("A plan replaces your meals, not your food history.")
 
 
 # --------------------------------------------------------------------------- #

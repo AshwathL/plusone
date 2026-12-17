@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 
-from plusone import db, seed, training
+from plusone import calc, db, seed, training
 
 # --------------------------------------------------------------------------- #
 # Settings
@@ -34,6 +34,7 @@ DEFAULTS: dict[str, object] = {
     "water_goal_ml": 0,  # 0 = about 35 ml per kg
     "glass_ml": 250,
     "step_goal": 8000,
+    "progress_rule": "above",  # add weight at: "top" of the rep range, or "above" it (one rep more)
     "manual_tdee": 0.0,  # 0 = calculate
     "retired_foods": "",
     "retired_exercises": "",
@@ -443,12 +444,19 @@ def sets_frame(include_active: bool = False) -> pd.DataFrame:
     df = db.query(
         f"""
         SELECT s.id AS set_id, s.workout_id, s.set_no, s.exercise_id, s.weight_kg, s.reps,
-               e.name, e.muscle, w.day, w.started_at, w.name AS workout_name
+               e.name, e.muscle, e.equipment, w.day, w.started_at, w.name AS workout_name
         FROM sets s JOIN exercises e ON e.id = s.exercise_id JOIN workouts w ON w.id = s.workout_id
         WHERE s.warmup = 0 {where} ORDER BY w.started_at, s.id
         """
     )
     df["day"] = pd.to_datetime(df["day"])
+    df["load_kg"] = df["weight_kg"]  # what you actually lifted: for assisted machines, bodyweight minus the assistance
+    assisted = df["equipment"] == "Assisted"
+    body = body_frame() if assisted.any() else pd.DataFrame()
+    if not body.empty:
+        trend = pd.DataFrame({"day": body["day"], "bodyweight": calc.trend_weights(body).to_numpy()}).sort_values("day")
+        nearest = pd.merge_asof(df.loc[assisted, ["day"]].reset_index().sort_values("day"), trend, on="day", direction="nearest")
+        df.loc[assisted, "load_kg"] = df.loc[assisted, "weight_kg"] + nearest.set_index("index")["bodyweight"]
     return df
 
 
@@ -491,6 +499,14 @@ def update_body_entry(entry_id: int, weight_kg: float, bf_pct: float | None, cal
         "UPDATE body_log SET weight_kg=:w, bf_pct=:b, calories=:c, notes=:n WHERE id=:id",
         w=float(weight_kg), b=bf_pct, c=calories, n=notes, id=entry_id,
     )
+
+
+def move_body_entry(entry_id: int, new_day: date) -> None:
+    """Change the date of a weigh-in (for example one saved under the wrong day)."""
+    clash = db.query("SELECT id FROM body_log WHERE day = :d AND id != :id", d=new_day.isoformat(), id=entry_id)
+    if not clash.empty:
+        raise ValueError(f"You already have an entry on {new_day:%d %b %Y}. Delete or edit that one first.")
+    db.execute("UPDATE body_log SET day = :d WHERE id = :id", d=new_day.isoformat(), id=entry_id)
 
 
 def delete_body_entries(ids: list[int]) -> None:

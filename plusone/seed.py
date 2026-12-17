@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 MUSCLES = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Quads", "Hamstrings", "Glutes", "Calves", "Core", "Forearms"]
-EQUIPMENT = ["Barbell", "Dumbbell", "Machine", "Smith Machine", "Cable", "Bodyweight", "Other"]
+EQUIPMENT = ["Barbell", "Dumbbell", "Machine", "Smith Machine", "Cable", "Bodyweight", "Assisted", "Other"]
 
 # name, muscle, equipment, increment (kg)
 EXERCISES: list[tuple[str, str, str, float]] = [
@@ -78,6 +78,9 @@ EXERCISES: list[tuple[str, str, str, float]] = [
     ("Wrist Curl", "Forearms", "Dumbbell", 1.0),
     ("Reverse Curl", "Forearms", "Barbell", 2.5),
 
+    # --- Assisted machines: log the assistance as a NEGATIVE weight; it counts up to bodyweight (0), then added weight ---
+    ("Assisted Dips (machine)", "Triceps", "Assisted", 5.0),
+    ("Assisted Pull-Ups (machine)", "Back", "Assisted", 5.0),
     # --- Lat pulldown machine (rows work on the same machine; underhand variations included) ---
     ("Underhand Lat Pulldown", "Back", "Machine", 2.5),
     ("Neutral-Grip Lat Pulldown", "Back", "Machine", 2.5),

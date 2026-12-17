@@ -24,17 +24,27 @@ class Suggestion:
     increased: bool = False
 
 
+def zone(reps: int, rep_min: int, rep_max: int) -> str:
+    """Where a set landed against the rep range: "below", "in" or "above" (beat the top)."""
+    return "below" if reps < rep_min else "above" if reps > rep_max else "in"
+
+
 def suggest_next(
     last_sets: list[tuple[float, int]],
     target_sets: int,
     rep_min: int,
     rep_max: int,
     increment_kg: float,
+    rule: str = "top",
+    assisted: bool = False,
 ) -> Suggestion | None:
     """Double progression.
 
-    Work inside the rep range at one weight; once every planned set reaches the top of the
-    range, add weight and drop back to the bottom of the range.
+    Work inside the rep range at one weight, adding reps until every planned set reaches the
+    trigger, then add weight and drop back to the bottom of the range. The trigger is the top of
+    the range (``rule="top"``) or one rep beyond it (``rule="above"``).
+
+    ``assisted`` machines count backwards: adding "weight" means taking assistance off (weights are negative).
 
     ``last_sets`` are the working sets of the previous session for this exercise.
     """
@@ -44,15 +54,19 @@ def suggest_next(
     at_top = [r for w, r in last_sets if abs(w - top_weight) < 1e-6]
     inc = increment_kg if increment_kg > 0 else 2.5
 
-    if len(at_top) >= target_sets and all(r >= rep_max for r in at_top[:target_sets]):
+    need = rep_max + 1 if rule == "above" else rep_max
+    if len(at_top) >= target_sets and all(r >= need for r in at_top[:target_sets]):
+        what = "take some assistance off" if assisted else "add weight"
         return Suggestion(
             round(top_weight + inc, 2), rep_min,
-            f"You hit {rep_max} reps on all {target_sets} sets last time, so add weight.", True,
+            f"You got {need} reps on all {target_sets} sets last time, so {what}.", True,
         )
     lowest = min(at_top)
     if lowest < rep_min:
         return Suggestion(top_weight, rep_min, f"Last time dipped under {rep_min} reps. Repeat the weight and rebuild.")
-    return Suggestion(top_weight, min(rep_max, lowest + 1), "Same weight; beat last session by one rep on your weakest set.")
+    if lowest >= rep_max:  # only reachable with rule="above" (or too few sets): the top is reached, so go one past it
+        return Suggestion(top_weight, need, f"At the top of the range. Get {need} reps on every set to unlock more {'assistance removed' if assisted else 'weight'}.")
+    return Suggestion(top_weight, min(need, lowest + 1), "Same weight; beat last session by one rep on your weakest set.")
 
 
 def session_summary(sets: pd.DataFrame) -> pd.DataFrame:
@@ -60,8 +74,9 @@ def session_summary(sets: pd.DataFrame) -> pd.DataFrame:
     if sets.empty:
         return pd.DataFrame(columns=["workout_id", "day", "exercise_id", "top_weight", "top_reps", "e1rm", "volume", "sets"])
     d = sets.copy()
-    d["e1rm"] = [epley_1rm(w, r) for w, r in zip(d["weight_kg"], d["reps"], strict=True)]
-    d["volume"] = d["weight_kg"] * d["reps"]
+    load = d["load_kg"] if "load_kg" in d else d["weight_kg"]  # assisted lifts count your bodyweight minus the assistance
+    d["e1rm"] = [epley_1rm(w, r) for w, r in zip(load, d["reps"], strict=True)]
+    d["volume"] = load * d["reps"]
     idx = d.groupby(["workout_id", "exercise_id"])["e1rm"].idxmax()
     best = d.loc[idx, ["workout_id", "exercise_id", "day", "weight_kg", "reps", "e1rm"]].rename(
         columns={"weight_kg": "top_weight", "reps": "top_reps"}

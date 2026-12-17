@@ -57,7 +57,7 @@ def add_food(name: str, per100: dict[str, float], serving_name: str = "serving",
 
 
 def _is_starter(name: str) -> bool:
-    return any(row[0].lower() == name.lower() for row in foods_seed.FOODS)
+    return any(row[0].lower() == name.lower() for row in [*foods_seed.FOODS, *foods_seed.RECIPES])
 
 
 def delete_food(food_id: int) -> None:
@@ -139,6 +139,34 @@ def recipe_ingredients(recipe_id: int) -> list[tuple[str, float]]:
     return [(str(r["name"]), float(r["grams"])) for r in rows.to_dict("records")]
 
 
+def sync_starter_recipes() -> int:
+    """Add the starter dishes that are missing (not ones you deleted or renamed). Returns how many were added."""
+    with db.engine().begin() as conn:
+        skip = db.retired(conn, "retired_foods")
+    added = 0
+    for name, items in foods_seed.RECIPES:
+        if name.lower() in skip or _food_by_name(name):
+            continue
+        try:
+            save_recipe(name, items, cooked_g=sum(g for _, g in items), servings=1)
+            added += 1
+        except ValueError:  # an ingredient was deleted or renamed; leave the dish out rather than guess
+            continue
+    return added
+
+
+def recipe_from_meal(day: date, meal: str, name: str) -> int:
+    """Save what you logged for one meal as a single food you can pick next time."""
+    entries = day_entries(day)
+    entries = entries[entries["meal"] == meal]
+    if entries.empty:
+        raise ValueError("Nothing is logged for that meal yet.")
+    items: dict[str, float] = {}
+    for r in entries.to_dict("records"):
+        items[str(r["name"])] = items.get(str(r["name"]), 0.0) + float(r["grams"])
+    return save_recipe(name, list(items.items()), cooked_g=sum(items.values()), servings=1)
+
+
 # --- log -------------------------------------------------------------------- #
 def log_food(day: date, meal: str, food_id: int, grams: float) -> int:
     if grams <= 0:
@@ -202,7 +230,7 @@ def complete_intake() -> pd.Series:
 
 
 # --- meals and your meal plan ------------------------------------------------ #
-MEAL_TEMPLATE = {
+MEAL_TEMPLATES = [{
     "name": "4 meals around an evening workout",
     "targets": {"manual_protein_g": 130.0, "manual_carb_g": 262.0, "manual_fat_g": 58.0},
     "meals": [
@@ -211,7 +239,18 @@ MEAL_TEMPLATE = {
         ("Pre-workout", "16:30", [("Chicken breast (raw)", 125), ("White rice (cooked)", 150)]),
         ("Dinner", "20:00", [("Egg (whole, boiled)", 150), ("Plain dosa", 180), ("Milk (toned)", 250), ("Sambar", 150)]),
     ],
-}
+}, {
+    "name": "Bread omelette, chicken pulav, egg dosa",
+    "targets": None,
+    "meals": [  # an amount of None means one serving of that dish
+        ("Breakfast", "08:00", [("Bread omelette", None), ("Tea with milk (no sugar)", 100)]),
+        ("Lunch", "13:15", [("Chicken pulav (one meal)", None)]),
+        ("Pre-workout", "16:00", [("Chicken pulav (one meal)", None)]),
+        ("Evening tea", "17:00", [("Tea with milk (no sugar)", 100)]),
+        ("Dinner", "20:00", [("Egg dosa", None)]),
+    ],
+}]
+MEAL_TEMPLATE = MEAL_TEMPLATES[0]
 
 
 def list_slots() -> list[dict]:
@@ -314,20 +353,29 @@ def save_logged_as_plan(day: date, slot_id: int) -> int:
     return len(rows)
 
 
-def apply_meal_template() -> None:
-    """Replace the meal plan (not your food history) with the built-in 4-meal plan and its targets."""
-    needed = {f for _, _, items in MEAL_TEMPLATE["meals"] for f, _ in items}
+def apply_meal_template(index: int = 0) -> None:
+    """Replace the meal plan (not your food history) with a built-in plan, and its macro targets if it has them."""
+    template = MEAL_TEMPLATES[index]
+    needed = {f for _, _, items in template["meals"] for f, _ in items}
     for name in needed - set(list_foods()["name"]):  # renamed or deleted: bring the starter version back
         db.set_retired("retired_foods", name, False)
     db.sync_seed_foods()
+    sync_starter_recipes()
     with db.engine().begin() as conn:
         conn.execute(db.plan_items.delete())
         conn.execute(db.meal_slots.delete())
-        for position, (name, time, items) in enumerate(MEAL_TEMPLATE["meals"]):
+        for position, (name, time, items) in enumerate(template["meals"]):
             key = conn.execute(db.insert(db.meal_slots).values(name=name, time=time, position=position)).inserted_primary_key
             assert key is not None
-            conn.execute(db.insert(db.plan_items), [{"slot_id": int(key[0]), "food_name": f, "grams": float(g)} for f, g in items])
-    store.set_settings(macro_mode="manual", **MEAL_TEMPLATE["targets"])
+            rows = []
+            for food_name, grams in items:
+                found = _food_by_name(food_name)
+                if found is None:
+                    continue
+                rows.append({"slot_id": int(key[0]), "food_name": found["name"], "grams": float(grams if grams is not None else found["serving_g"])})
+            conn.execute(db.insert(db.plan_items), rows)
+    if template["targets"]:
+        store.set_settings(macro_mode="manual", **template["targets"])
 
 
 # --- editing ----------------------------------------------------------------- #

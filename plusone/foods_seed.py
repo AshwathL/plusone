@@ -63,6 +63,7 @@ FOODS: list[tuple[str, str, float, float, float, float, float, float, str, float
     ("Butter", "Dairy", 720, 0.8, 0, 81, 0, 215, "1 tsp", 5),
     # --- Eggs, meat, fish ---
     ("Egg (whole, boiled)", "Eggs & meat", 150, 12.6, 1.1, 10.6, 0, 373, "1 egg", 50),
+    ("Egg (whole, raw)", "Eggs & meat", 143, 12.6, 0.7, 9.5, 0, 372, "1 egg", 50),
     ("Egg white", "Eggs & meat", 52, 11, 0.7, 0.2, 0, 0, "1 white", 33),
     ("Omelette (with oil)", "Eggs & meat", 180, 11, 2, 14, 0.3, 320, "2-egg omelette", 120),
     ("Egg curry", "Eggs & meat", 140, 7.5, 5, 10, 1.0, 190, "1 katori", 150),
@@ -75,6 +76,7 @@ FOODS: list[tuple[str, str, float, float, float, float, float, float, str, float
     ("Fish curry", "Eggs & meat", 130, 12, 4, 7.5, 0.8, 45, "1 katori", 150),
     ("Prawns (cooked)", "Eggs & meat", 100, 21, 1, 1.2, 0, 190, "1 serving", 100),
     # --- Vegetables and sides ---
+    ("Mixed vegetables (boiled)", "Vegetables", 45, 2.5, 8, 0.3, 3.0, 0, "1 cup", 100),
     ("Mixed vegetable sabzi", "Vegetables", 95, 2.5, 10, 5.0, 3.0, 0, "1 katori", 150),
     ("Aloo sabzi", "Vegetables", 125, 2.0, 17, 5.5, 2.0, 0, "1 katori", 150),
     ("Bhindi fry", "Vegetables", 115, 2.2, 9, 8.0, 3.5, 0, "1 katori", 100),
@@ -101,8 +103,10 @@ FOODS: list[tuple[str, str, float, float, float, float, float, float, str, float
     ("Cooking oil", "Nuts & oils", 900, 0, 0, 100, 0, 0, "1 tsp", 5),
     ("Sugar", "Nuts & oils", 387, 0, 100, 0, 0, 0, "1 tsp", 4),
     ("Jaggery", "Nuts & oils", 383, 0.4, 98, 0.1, 0, 0, "1 piece", 10),
+    ("Hershey's caramel syrup", "Nuts & oils", 255, 0, 63, 0, 0, 0, "1 tbsp", 20),
     ("Honey", "Nuts & oils", 304, 0.3, 82, 0, 0, 0, "1 tbsp", 21),
     # --- Drinks, snacks, supplements ---
+    ("Tea with milk (no sugar)", "Drinks & snacks", 30, 1.5, 2.5, 1.5, 0, 5, "1 cup", 100),
     ("Chai with milk and sugar", "Drinks & snacks", 55, 1.5, 8, 2.0, 0, 6, "1 cup", 150),
     ("Filter coffee with milk and sugar", "Drinks & snacks", 60, 1.8, 8, 2.2, 0, 7, "1 cup", 150),
     ("Black coffee", "Drinks & snacks", 2, 0.1, 0, 0, 0, 0, "1 cup", 200),
@@ -111,4 +115,13 @@ FOODS: list[tuple[str, str, float, float, float, float, float, float, str, float
     ("Dhokla", "Drinks & snacks", 160, 6.0, 22, 5.5, 2.0, 0, "2 pieces", 80),
     ("Gulab jamun", "Drinks & snacks", 330, 4.5, 50, 13, 0.5, 20, "1 piece", 45),
     ("Whey protein powder", "Drinks & snacks", 390, 75, 10, 6.0, 1.0, 120, "1 scoop", 32),
+]
+
+
+# Dishes built from the foods above, one serving each (name, [(ingredient, grams)]). Cooking oil is a guess:
+# weigh yours and edit the recipe, because oil is the biggest unknown in home cooking.
+RECIPES: list[tuple[str, list[tuple[str, float]]]] = [
+    ("Bread omelette", [("White bread", 56), ("Egg (whole, raw)", 150), ("Hershey's caramel syrup", 15), ("Cooking oil", 5)]),
+    ("Chicken pulav (one meal)", [("Chicken breast (cooked)", 125), ("White rice (cooked)", 150), ("Mixed vegetables (boiled)", 25), ("Cooking oil", 5)]),
+    ("Egg dosa", [("Plain dosa", 180), ("Egg (whole, raw)", 150), ("Cooking oil", 5)]),
 ]

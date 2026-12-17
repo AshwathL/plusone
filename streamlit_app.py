@@ -1,12 +1,13 @@
 import streamlit as st
 
-from plusone import db, ui
+from plusone import db, food, ui
 
 # No global page_title: each st.Page title becomes its own descriptive tab title.
 st.set_page_config(page_icon="assets/icon.svg", layout="centered", initial_sidebar_state="collapsed")
 
 ui.gate()
-db.engine()  # create tables and seed the exercise library once per server
+db.engine()  # create tables and seed the exercise and food libraries once per server
+food.sync_starter_recipes()
 st.logo("assets/logo.svg", icon_image="assets/icon.svg")
 
 page = st.navigation(

@@ -205,7 +205,7 @@ def test_meals_load_edit_log_and_change_amounts(tmp_db):
     profile()
     at = _food_page()
     at.segmented_control(key="food_view").set_value("meals").run()
-    at.button(key="use_template").click().run()
+    at.button(key="use_template_0").click().run()
     _ok(at)
     slots = food.list_slots()
     first = slots[0]["id"]
@@ -288,3 +288,48 @@ def test_quantities_step_by_the_piece(tmp_db):
     _ok(at)
     assert food.plan_items(breakfast)[0]["grams"] == 200
     assert "4 × egg" in at.number_input(key=f"pi_{eggs['id']}").label
+
+
+def test_starter_dishes_exist_and_follow_their_ingredients(tmp_db):
+    assert food.sync_starter_recipes() == 3 and food.sync_starter_recipes() == 0  # added once (the app does this at startup)
+    names_ = set(food.list_foods()["name"])
+    assert {"Bread omelette", "Chicken pulav (one meal)", "Egg dosa"} <= names_
+    pulav = food.get_food(fid("Chicken pulav (one meal)"))
+    assert pulav["source"] == "recipe" and pulav["serving_g"] == 305  # 125 + 150 + 25 + 5 g
+    assert pulav["kcal"] * 3.05 == pytest.approx(125 * 1.65 + 150 * 1.30 + 25 * 0.45 + 5 * 9.0)
+    food.delete_food(fid("Egg dosa"))
+    food.sync_starter_recipes()
+    assert "Egg dosa" not in set(food.list_foods()["name"])  # stays deleted
+
+
+def test_my_day_plan_uses_the_dishes(tmp_db):
+    food.apply_meal_template(1)
+    slots = food.list_slots()
+    assert [s["name"] for s in slots] == ["Breakfast", "Lunch", "Pre-workout", "Evening tea", "Dinner"]
+    assert not any(i["missing"] for s in slots for i in food.plan_items(s["id"]))
+    lunch = food.plan_items(slots[1]["id"])[0]
+    assert lunch["food_name"] == "Chicken pulav (one meal)" and lunch["grams"] == 305
+    assert store.get_settings()["macro_mode"] == "auto"  # this plan doesn't touch your targets
+    assert 1700 < food.plan_totals()["kcal"] < 2300
+
+
+def test_save_a_logged_meal_as_one_food(tmp_db):
+    food.log_food(TODAY, "Breakfast", fid("White bread"), 56)
+    food.log_food(TODAY, "Breakfast", fid("Egg (whole, raw)"), 150)
+    food.log_food(TODAY, "Breakfast", fid("Hershey's caramel syrup"), 15)
+    rid = food.recipe_from_meal(TODAY, "Breakfast", "My bread omelette")
+    saved = food.get_food(rid)
+    assert saved["serving_g"] == pytest.approx(221) and saved["source"] == "recipe"
+    assert saved["kcal"] * 2.21 == pytest.approx(56 * 2.65 + 150 * 1.43 + 15 * 2.55)
+    with pytest.raises(ValueError, match="Nothing is logged"):
+        food.recipe_from_meal(TODAY, "Dinner", "Empty")
+
+
+def test_save_meal_as_food_from_the_log_screen(tmp_db):
+    food.log_food(TODAY, "Breakfast", fid("Idli"), 90)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.switch_page("app_pages/food.py").run()
+    at.text_input(key="asfood_Breakfast").set_value("Two idli").run()
+    at.button(key="asfood_btn_Breakfast").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert food.get_food(fid("Two idli"))["serving_g"] == 90

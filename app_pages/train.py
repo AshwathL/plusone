@@ -3,7 +3,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from plusone import picker, seed, store, ui, workout_ui
+from plusone import picker, seed, store, training, ui, workout_ui
 
 settings = store.get_settings()
 units = ui.get_units(settings)
@@ -34,7 +34,19 @@ def finish(workout_id: int) -> None:
     store.finish_workout(workout_id, notes)
     started = pd.Timestamp(wo["started_at"], tz="UTC")
     minutes = int((pd.Timestamp.now(tz="UTC") - started).total_seconds() // 60)
+    next_up = []
+    for we in store.workout_exercises(workout_id).itertuples():
+        mine = working[working["workout_exercise_id"] == we.id]
+        if mine.empty:
+            continue
+        nxt = training.suggest_next(
+            [(float(w), int(r)) for w, r in zip(mine["weight_kg"], mine["reps"], strict=True)],
+            int(we.sets), int(we.rep_min), int(we.rep_max), float(we.increment_kg), settings["progress_rule"], we.equipment == "Assisted",
+        )
+        if nxt:
+            next_up.append({"name": we.name, "text": f"{workout_ui.weight_text(nxt.weight_kg, units, we.equipment == 'Assisted')} × {nxt.reps}+", "up": nxt.increased})
     st.session_state.summary = {
+        "next_up": next_up,
         "name": wo.get("name", "Workout"),
         "minutes": minutes,
         "sets": int(len(working)),
@@ -76,7 +88,7 @@ if active:
     if exs.empty:
         st.info("This workout is empty. Add an exercise below to start logging.", icon=":material/add_circle:")
     for we in exs.itertuples():
-        workout_ui.exercise_card(wid, we, logged, history.get(int(we.exercise_id)), units)
+        workout_ui.exercise_card(wid, we, logged, history.get(int(we.exercise_id)), units, settings["progress_rule"])
 
     with st.popover("Add exercise", icon=":material/add:", width="stretch"):
         picker.render("adhoc", units)
@@ -121,6 +133,10 @@ else:
                     st.markdown(f":material/emoji_events: {pr['name']}: {pr['kind'].lower()} **{units.num(pr['value'])} {units.label}**")
             else:
                 st.caption("No new records this time. Consistent sessions are what compound.")
+            if summary.get("next_up"):
+                st.markdown("**Next time**")
+                for item in summary["next_up"]:
+                    st.markdown(f"{':material/trending_up:' if item['up'] else ':material/flag:'} {item['name']}: **{item['text']}**")
             if st.button("Done", icon=":material/check:", key="dismiss_summary"):
                 st.session_state.pop("summary", None)
                 st.rerun()
@@ -147,6 +163,15 @@ else:
                 st.markdown(f"**{by_id.loc[rid, 'name']}**")
                 if ex.empty:
                     st.caption("No exercises yet. Add some on the Routines page.")
+                elif i == 0:
+                    past = store.last_sessions(ex["exercise_id"].astype(int).tolist(), 0)
+                    for r in ex.itertuples():
+                        nxt = training.suggest_next(
+                            past[int(r.exercise_id)]["sets"], int(r.sets), int(r.rep_min), int(r.rep_max), float(r.increment_kg),
+                            settings["progress_rule"], r.equipment == "Assisted",
+                        ) if int(r.exercise_id) in past else None
+                        goal = f"{workout_ui.weight_text(nxt.weight_kg, units, r.equipment == 'Assisted')} × {nxt.reps}+" if nxt else f"{r.sets} × {r.rep_min}–{r.rep_max}, pick a weight"
+                        st.markdown(f"{'⬆ ' if nxt and nxt.increased else ''}{r.name} · :gray[{goal}]")
                 else:
                     st.caption(" · ".join(ex["name"].head(6)) + (" …" if len(ex) > 6 else ""))
                 st.button(

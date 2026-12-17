@@ -24,6 +24,12 @@ st.number_input(
     "Default rest between sets (seconds)", 0, 600, int(settings["rest_default"]), step=15, key="rest_w",
     on_change=persist, args=("rest_default", "rest_w", int),
 )
+rules = {"above": "One rep past the top", "top": "At the top"}
+st.segmented_control(
+    "Add weight when every set reaches", list(rules), format_func=rules.get, default=settings["progress_rule"], required=True, key="rule_w",
+    on_change=persist, args=("progress_rule", "rule_w"),
+    help="With an 8–12 rep range, 'one rep past the top' asks for 13 reps on every set before the weight goes up; 'at the top' asks for 12.",
+)
 if st.button("Edit profile and activity", icon=":material/person:"):
     ui.profile_dialog()
 
