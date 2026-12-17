@@ -16,42 +16,43 @@ import pandas as pd
 LB_PER_KG = 2.20462262185
 MAX_BYTES = 5 * 1024 * 1024
 
-# Sheet column name (lower case) -> (exercise in your library, muscle, equipment). New ones are created for you.
-ALIASES: dict[str, tuple[str, str, str]] = {
-    "pro c.sp rows": ("Chest-Supported Row", "Back", "Machine"),
-    "und hnd pl.dwn": ("Underhand Lat Pulldown", "Back", "Machine"),
-    "c.sp sa l.rows": ("Single-Arm Chest-Supported Row", "Back", "Machine"),
-    "hyp ext": ("Hyperextension", "Back", "Bodyweight"),
-    "bb curls": ("Barbell Curl", "Biceps", "Barbell"),
-    "preacher curls": ("Machine Preacher Curl", "Biceps", "Machine"),
-    "incline curls": ("Incline Dumbbell Curl", "Biceps", "Dumbbell"),
-    "hammer curls": ("Hammer Curl", "Biceps", "Dumbbell"),
-    "back squats": ("Back Squat", "Quads", "Barbell"),
-    "leg ext": ("Leg Extension", "Quads", "Machine"),
-    "hams curls": ("Seated Leg Curl", "Hamstrings", "Machine"),
-    "calf raises lp": ("Leg Press Calf Raise", "Calves", "Machine"),
-    "glute ext": ("Glute Extension", "Glutes", "Machine"),
-    "abs core": ("Ab Crunch Machine", "Core", "Machine"),
-    "incline press": ("Iso-Lateral Incline Chest Press", "Chest", "Machine"),
-    "flat db press": ("Dumbbell Bench Press", "Chest", "Dumbbell"),
-    "cable flies": ("Cable Fly", "Chest", "Cable"),
-    "skull crushers": ("Skull Crusher", "Triceps", "Barbell"),
-    "v bar t ext": ("Triceps Pushdown", "Triceps", "Cable"),
-    "ast. dips": ("Assisted Dips (machine)", "Triceps", "Assisted"),
-    "smith machine press": ("Smith Machine Shoulder Press", "Shoulders", "Smith Machine"),
-    "db lateral raises": ("Dumbbell Lateral Raise", "Shoulders", "Dumbbell"),
-    "bb shrugs": ("Barbell Shrug", "Shoulders", "Barbell"),
-    "upright rows": ("Upright Row", "Shoulders", "Barbell"),
-    "seated face pulls": ("Face Pull", "Shoulders", "Cable"),
+# Sheet column name (lower case) -> (names to try in order, muscle, equipment). The first name that is already in
+# the routine for that tab wins, then the first that is in your library; otherwise the last (built-in) name is created for you.
+ALIASES: dict[str, tuple[list[str], str, str]] = {
+    "pro c.sp rows": (["chest supported upper back rows", "Chest-Supported Row"], "Back", "Machine"),
+    "und hnd pl.dwn": (["Underhand Lat Pulldown"], "Back", "Machine"),
+    "c.sp sa l.rows": (["chest supported uni lateral lat rows", "Single-Arm Chest-Supported Row"], "Back", "Machine"),
+    "hyp ext": (["hyper extension", "Hyperextension"], "Back", "Bodyweight"),
+    "bb curls": (["Barbell Curl"], "Biceps", "Barbell"),
+    "preacher curls": (["Machine Preacher Curl"], "Biceps", "Machine"),
+    "incline curls": (["Incline Dumbbell Curl"], "Biceps", "Dumbbell"),
+    "hammer curls": (["Hammer Curl"], "Biceps", "Dumbbell"),
+    "back squats": (["Back Squat"], "Quads", "Barbell"),
+    "leg ext": (["Leg Extension"], "Quads", "Machine"),
+    "hams curls": (["Lying Leg Curl", "Seated Leg Curl"], "Hamstrings", "Machine"),
+    "calf raises lp": (["Leg Press Calf Raise"], "Calves", "Machine"),
+    "glute ext": (["Glute Extension"], "Glutes", "Machine"),
+    "abs core": (["Cable Crunch", "Ab Crunch Machine"], "Core", "Machine"),
+    "incline press": (["Iso-Lateral Incline Chest Press"], "Chest", "Machine"),
+    "flat db press": (["Dumbbell Bench Press"], "Chest", "Dumbbell"),
+    "cable flies": (["Cable Fly"], "Chest", "Cable"),
+    "skull crushers": (["Skull Crusher"], "Triceps", "Barbell"),
+    "v bar t ext": (["Triceps Pushdown"], "Triceps", "Cable"),
+    "ast. dips": (["bw dips / assisted dips", "Assisted Dips (machine)"], "Triceps", "Assisted"),
+    "smith machine press": (["Smith Machine Shoulder Press"], "Shoulders", "Smith Machine"),
+    "db lateral raises": (["Dumbbell Lateral Raise"], "Shoulders", "Dumbbell"),
+    "bb shrugs": (["Barbell Shrug"], "Shoulders", "Barbell"),
+    "upright rows": (["upright rows", "Upright Row"], "Shoulders", "Barbell"),
+    "seated face pulls": (["Face Pull"], "Shoulders", "Cable"),
 }
 
-# Text written inside a weight cell that really names a different exercise: (pattern, new name, muscle, equipment).
-HINTS: list[tuple[str, str, str, str]] = [
-    (r"\blp\b", "Leg Press", "Quads", "Machine"),
-    (r"hksq", "Hack Squat Calf Raise", "Calves", "Machine"),
-    (r"split sq", "Dumbbell Split Squat", "Quads", "Dumbbell"),
-    (r"walk\w*\s+lunge", "Dumbbell Walking Lunge", "Quads", "Dumbbell"),
-    (r"\bcable\b", "Cable Curl", "Biceps", "Cable"),
+# Text written inside a weight cell that really names a different exercise: (pattern, names to try, muscle, equipment).
+HINTS: list[tuple[str, list[str], str, str]] = [
+    (r"\blp\b", ["Leg Press"], "Quads", "Machine"),
+    (r"hksq", ["Hack Squat Calf Raise"], "Calves", "Machine"),
+    (r"split sq", ["Dumbbell Split Squat"], "Quads", "Dumbbell"),
+    (r"walk\w*\s+lunge", ["Dumbbell Walking Lunge"], "Quads", "Dumbbell"),
+    (r"\bcable\b", ["Cable Curl"], "Biceps", "Cable"),
 ]
 
 COLUMNS = ["Import", "Date", "Routine", "Sheet column", "Exercise", "Weight", "Reps", "Note"]
@@ -103,8 +104,29 @@ def _norm(name) -> str:
     return re.sub(r"\s+", " ", str(name).strip().lower())
 
 
-def parse_lifts(sheets: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """One row per (workout day, exercise) from every routine tab."""
+def _key(name) -> str:
+    """Spelling-insensitive key: 'hyper extension', 'Hyper-Extension' and 'hyperextension' all match."""
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def _resolve(names: list[str], in_routine: dict[str, str], in_library: dict[str, str]) -> str:
+    """Prefer an exercise already in this routine, then one in your library, else the first name (to be created)."""
+    for pool in (in_routine, in_library):
+        for name in names:
+            if _key(name) in pool:
+                return pool[_key(name)]
+    return names[-1]  # the built-in name is listed last
+
+
+def parse_lifts(
+    sheets: dict[str, pd.DataFrame], library: list[str] | None = None, routines: dict[str, list[str]] | None = None
+) -> pd.DataFrame:
+    """One row per (workout day, exercise) from every routine tab.
+
+    ``library`` is every exercise you have and ``routines`` maps a routine name (lower case) to its exercises, so sheet
+    columns land on the exercises your routines already use.
+    """
+    library_pool = {_key(n): n for n in library or []}
     rows: list[dict] = []
     for tab, frame in sheets.items():
         if frame.empty or _norm(frame.columns[0]) != "date" or any(_norm(c) in ("weight", "body fat %") for c in frame.columns):
@@ -118,8 +140,9 @@ def parse_lifts(sheets: dict[str, pd.DataFrame]) -> pd.DataFrame:
                 continue
             reps_col = cols[i + 1] if i + 1 < len(cols) and _norm(cols[i + 1]).startswith("reps") else None
             i += 2 if reps_col is not None else 1
-            known = ALIASES.get(_norm(header))
-            default = known or (str(header).strip().title(), "Other", "Other")
+            in_routine = {_key(n): n for n in (routines or {}).get(_norm(tab), [])}
+            names, muscle0, equipment0 = ALIASES.get(_norm(header)) or ([str(header).strip().title()], "Other", "Other")
+            default = (_resolve(names, in_routine, library_pool), muscle0, equipment0)
             for _, line in frame.iterrows():
                 day = pd.to_datetime(line[frame.columns[0]], errors="coerce")
                 weight, wtext = _number(line[header])
@@ -132,7 +155,7 @@ def parse_lifts(sheets: dict[str, pd.DataFrame]) -> pd.DataFrame:
                     notes.append(f"cell said \"{wtext}\"")
                     for pattern, hinted, hm, he in HINTS:
                         if re.search(pattern, wtext.lower()):
-                            name, muscle, equipment = hinted, hm, he
+                            name, muscle, equipment = _resolve(hinted, in_routine, library_pool), hm, he
                             break
                 if rtext:
                     notes.append(f"reps said \"{rtext}\"")

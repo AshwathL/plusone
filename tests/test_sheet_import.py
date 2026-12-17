@@ -121,3 +121,38 @@ def test_routines_made_by_import_get_rep_ranges_that_fit_your_reps(tmp_db):
     ranges = {r.name: (r.rep_min, r.rep_max) for r in store.routine_exercises(int(back)).itertuples()}
     assert ranges["Barbell Curl"] == (8, 12) and ranges["Single-Arm Chest-Supported Row"] == (12, 15)
     assert store._rep_range(22) == (20, 25)
+
+
+def test_columns_land_on_the_exercises_your_routines_already_use(tmp_db):
+    """Your routine calls it 'chest supported upper back rows'; the sheet calls it 'Pro c.sp rows'."""
+    mine = store.add_exercise("chest supported upper back rows", "Back", "Machine", 10)
+    dips = store.add_exercise("bw dips / assisted dips", "Chest", "Other", 5)
+    rid = store.create_routine("back and biceps")
+    store.add_to_routine(rid, mine, 2, 8, 12, 90)
+    cid = store.create_routine("chest and triceps")
+    store.add_to_routine(cid, dips, 2, 8, 15, 90)
+    sheets = workbook()
+    sheets["Back and biceps "] = sheets["Back and biceps "].assign(**{"Pro c.sp rows": [90.0, 50.0], "Reps.3": [12.0, 15.0]})
+    library, routines = store.import_context()
+    lifts = sheet_import.parse_lifts(sheets, library, routines)
+    assert lifts[lifts["Sheet column"] == "Pro c.sp rows"]["Exercise"].unique().tolist() == ["chest supported upper back rows"]
+    assert lifts[lifts["Sheet column"] == "Ast. Dips"]["Exercise"].unique().tolist() == ["bw dips / assisted dips"]
+    store.import_history(lifts, pd.DataFrame(), "lb", "kg")
+    frame = store.sets_frame()
+    assert set(frame[frame["name"] == "chest supported upper back rows"]["day"].dt.strftime("%Y-%m-%d")) == {"2026-11-28", "2026-12-03"}
+    equipment = store.list_exercises().set_index("name")["equipment"]
+    assert equipment["bw dips / assisted dips"] == "Assisted"  # so bodyweight is counted for the assistance
+
+
+def test_redoing_an_import_replaces_the_earlier_one_but_not_your_own_workouts(tmp_db):
+    from datetime import date
+
+    own = store.start_workout(None, date(2026, 12, 16))
+    lifts = sheet_import.parse_lifts(workbook())
+    store.import_history(lifts, pd.DataFrame(), "lb", "kg")
+    again = store.import_history(lifts, pd.DataFrame(), "lb", "kg", replace_earlier=True)
+    assert again["replaced"] == 5 and again["workouts"] == 5 and again["skipped_workouts"] == 0
+    from plusone import db
+
+    ids = db.query("SELECT id FROM workouts")["id"].tolist()
+    assert len(ids) == 6 and own in ids  # your own workout is still there

@@ -520,14 +520,40 @@ def _rep_range(typical_reps: float) -> tuple[int, int]:
     return 20, 25
 
 
-def import_history(lifts: pd.DataFrame, body: pd.DataFrame, lift_unit: str = "lb", body_unit: str = "kg") -> dict[str, int]:
+IMPORT_NOTE = "Imported from a spreadsheet."
+
+
+def import_context() -> tuple[list[str], dict[str, list[str]]]:
+    """(every exercise name, routine name in lower case -> its exercises), for matching sheet columns."""
+    routines = {
+        str(r["name"]).lower(): [str(n) for n in routine_exercises(int(r["id"]))["name"]] for r in list_routines().to_dict("records")
+    }
+    return [str(n) for n in list_exercises()["name"]], routines
+
+
+def delete_imported_workouts() -> int:
+    """Remove workouts made by an earlier spreadsheet import (so it can be redone with better matching)."""
+    ids = [int(i) for i in db.query("SELECT id FROM workouts WHERE notes = :n", n=IMPORT_NOTE)["id"]]
+    if ids:
+        with db.engine().begin() as conn:
+            for table in (db.sets, db.workout_exercises):
+                conn.execute(table.delete().where(table.c.workout_id.in_(ids)))
+            conn.execute(db.workouts.delete().where(db.workouts.c.id.in_(ids)))
+    return len(ids)
+
+
+def import_history(
+    lifts: pd.DataFrame, body: pd.DataFrame, lift_unit: str = "lb", body_unit: str = "kg", replace_earlier: bool = False
+) -> dict[str, int]:
     """Save a reviewed spreadsheet preview (see ``sheet_import``). Safe to repeat: a workout that already exists
-    for the same routine and day is skipped. Weights are converted to kg."""
+    for the same routine and day is skipped (or replaced, with ``replace_earlier``). Weights are converted to kg."""
+    removed = delete_imported_workouts() if replace_earlier else 0
 
     def to_kg(value: float, unit: str) -> float:
         return float(value) / LB_PER_KG if unit == "lb" else float(value)
 
     counts = dict.fromkeys(("workouts", "sets", "new_exercises", "new_routines", "skipped_workouts", "weigh_ins"), 0)
+    counts["replaced"] = removed
     lifts = lifts[lifts["Import"].astype(bool)] if not lifts.empty else lifts
     if not lifts.empty:
         known = {str(n).lower(): int(i) for n, i in zip(list_exercises()["name"], list_exercises()["id"], strict=True)}
@@ -538,6 +564,9 @@ def import_history(lifts: pd.DataFrame, body: pd.DataFrame, lift_unit: str = "lb
                     equipment=row.get("_equipment") or "Other", increment_kg=2.5, is_custom=1,
                 )
                 counts["new_exercises"] += 1
+        for _, row in lifts.drop_duplicates("Exercise").iterrows():  # assisted exercises must be flagged so bodyweight is counted
+            if row.get("_equipment") == "Assisted":
+                db.execute("UPDATE exercises SET equipment = 'Assisted' WHERE id = :i AND equipment <> 'Assisted'", i=known[str(row["Exercise"]).lower()])
         routines = {str(n).lower(): int(i) for n, i in zip(list_routines()["name"], list_routines()["id"], strict=True)}
         for name, group in lifts.groupby("Routine", sort=False):
             if str(name).lower() not in routines:
@@ -557,7 +586,7 @@ def import_history(lifts: pd.DataFrame, body: pd.DataFrame, lift_unit: str = "lb
             started = pd.Timestamp(group["_stamp"].iloc[0]).to_pydatetime().replace(tzinfo=None)
             wid = db.insert_row(
                 db.workouts, routine_id=rid, name=str(name), day=iso, started_at=started.strftime("%Y-%m-%dT%H:%M:%S"),
-                finished_at=(started + pd.Timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S"), notes="Imported from a spreadsheet.",
+                finished_at=(started + pd.Timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S"), notes=IMPORT_NOTE,
             )
             counts["workouts"] += 1
             for position, (ex_name, sets) in enumerate(group.groupby("Exercise", sort=False)):

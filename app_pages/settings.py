@@ -85,7 +85,8 @@ if upload is not None:
 # --- import history ------------------------------------------------------- #
 def load_preview(data: bytes) -> None:
     sheets = sheet_import.read_workbook(data)
-    lifts, body = sheet_import.parse_lifts(sheets), sheet_import.parse_body(sheets)
+    library, routines = store.import_context()
+    lifts, body = sheet_import.parse_lifts(sheets, library, routines), sheet_import.parse_body(sheets)
     if lifts.empty and body.empty:
         raise ValueError("Couldn't find any workouts or weigh-ins in it. Each tab needs a Date column, then a weight and a Reps column per exercise.")
     st.session_state.imp_lifts, st.session_state.imp_body = lifts, body
@@ -101,7 +102,9 @@ def fetch_preview() -> None:
 
 
 def run_import(lifts: pd.DataFrame, body: pd.DataFrame) -> None:
-    result = store.import_history(lifts, body, st.session_state.imp_lift_unit, st.session_state.imp_body_unit)
+    result = store.import_history(
+        lifts, body, st.session_state.imp_lift_unit, st.session_state.imp_body_unit, st.session_state.get("imp_replace", False)
+    )
     for key in ("imp_lifts", "imp_body"):
         st.session_state.pop(key, None)
     st.session_state.imp_result = result
@@ -114,7 +117,8 @@ with st.expander("Import history from a spreadsheet", icon=":material/upload_fil
         st.success(
             f"Imported {result['workouts']} workouts ({result['sets']} sets), {result['weigh_ins']} weigh-ins, "
             f"{result['new_exercises']} new exercises and {result['new_routines']} new routines. "
-            f"{result['skipped_workouts']} workouts were already there and were skipped.", icon=":material/check_circle:",
+            f"{result['skipped_workouts']} workouts were already there and were skipped"
+            + (f"; {result['replaced']} earlier imported workouts were replaced." if result["replaced"] else "."), icon=":material/check_circle:",
         )
     st.text_input("Google Sheets link", key="imp_url", placeholder="https://docs.google.com/spreadsheets/d/…")
     st.button("Load from link", icon=":material/cloud_download:", key="imp_fetch", on_click=fetch_preview, disabled=not st.session_state.get("imp_url"))
@@ -155,6 +159,8 @@ with st.expander("Import history from a spreadsheet", icon=":material/upload_fil
             )
         else:
             edited_body = body
+        st.checkbox("Replace workouts I imported earlier", key="imp_replace",
+                    help="Use this to redo an import after fixing which exercise each column belongs to. Workouts you logged yourself are never touched.")
         st.button("Import ticked rows", type="primary", icon=":material/done_all:", key="imp_go", on_click=run_import, args=(edited_lifts, edited_body))
 
 st.markdown("#### About")
