@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -194,8 +195,27 @@ def database_url() -> str:
     return url
 
 
+def database_schema() -> str | None:
+    """Optional Postgres schema (env ``DB_SCHEMA`` or secret ``db_schema``), so several people can share one
+    database with completely separate tables. Ignored for SQLite."""
+    name = os.environ.get("DB_SCHEMA")
+    if not name:
+        try:
+            name = st.secrets.get("db_schema")
+        except Exception:  # no secrets file configured
+            name = None
+    if not name:
+        return None
+    name = str(name).strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name) or name in ("public", "auth", "storage", "extensions", "realtime", "graphql", "vault"):
+        raise ValueError("db_schema must be 1-41 lowercase letters, digits or underscores, start with a letter, and not be a Supabase system name.")
+    return name
+
+
 def backend_name() -> str:
-    return "SQLite (local file)" if database_url().startswith("sqlite") else "Postgres"
+    if database_url().startswith("sqlite"):
+        return "SQLite (local file)"
+    return f"Postgres (schema {database_schema()})" if database_schema() else "Postgres"
 
 
 @st.cache_resource(show_spinner=False)
@@ -213,6 +233,17 @@ def engine() -> Engine:
             cur.close()
     else:
         eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
+        schema = database_schema()
+        if schema:
+            with eng.begin() as conn:
+                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+
+            @event.listens_for(eng, "connect")
+            def _search_path(dbapi_conn, _):  # pragma: no cover - driver hook; needs a session-mode connection
+                cur = dbapi_conn.cursor()
+                cur.execute(f'SET search_path TO "{schema}"')
+                cur.close()
+                dbapi_conn.commit()  # a rolled-back SET would be undone when the pool resets the connection
     metadata.create_all(eng)
     if eng.dialect.name == "postgresql":
         # Supabase publishes every table in the public schema through its web API. Row-level security with no policies
