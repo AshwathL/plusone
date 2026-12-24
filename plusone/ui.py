@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from plusone import auth, calc, store
+from plusone import accounts, auth, calc, store
 
 KG_PER_LB = 0.45359237
 
@@ -76,14 +76,23 @@ def auth_configured() -> bool:
 
 
 @st.cache_resource
-def _limiter() -> auth.LoginLimiter:
-    return auth.LoginLimiter()
+def _limiters() -> dict[str, auth.LoginLimiter]:
+    return {}
+
+
+def _limiter(username: str) -> auth.LoginLimiter:
+    """Failed-attempt counter per username, so one person's typos never lock another out."""
+    book = _limiters()
+    key = username.strip().lower()[:64]
+    if key not in book and len(book) >= 500:
+        book.clear()
+    return book.setdefault(key, auth.LoginLimiter())
 
 
 def _cookie_js(token: str | None) -> str:
     """Script that stores (or, with None, clears) the signed session cookie in the browser."""
     value, age = (token, auth.SESSION_SECONDS) if token else ("", 0)
-    assert all(c.isalnum() or c in ".-_" for c in value)  # tokens are digits, '.', hex
+    assert all(c.isalnum() or c in ".-_" for c in value)  # hex name, digits, '.', hex
     return (
         f"<script>document.cookie = '{auth.COOKIE_NAME}={value}; max-age={age}; path=/; SameSite=Lax'"
         " + (location.protocol === 'https:' ? '; Secure' : '');</script>"
@@ -91,21 +100,45 @@ def _cookie_js(token: str | None) -> str:
 
 
 def sign_out() -> None:
+    st.session_state.clear()  # nothing from this person may linger for the next one on the same browser
     st.session_state.auth_exp = 0
     st.session_state.logged_out = True  # ignore the still-present cookie until the page reloads
     st.session_state.pending_cookie = ""
 
 
+def is_owner() -> bool:
+    """True for the owner, and when login is off (then it is just you)."""
+    return not auth_configured() or bool(st.session_state.get("is_owner"))
+
+
+def _principal(name: str, owner: str, owner_hash: str) -> tuple[bool, str] | None:
+    """(is the owner, stored password hash) for a name, or None if there is no such account."""
+    if hmac.compare_digest(name.encode(), owner.encode()):
+        return True, owner_hash
+    found = accounts.get_user(name)
+    return (False, found["password_hash"]) if found else None
+
+
+def _enter(name: str, owner: bool, exp: int) -> None:
+    state = st.session_state
+    state.auth_exp = exp
+    state.user = name
+    state.is_owner = owner
+    state.scope = None if owner else accounts.scope_for(name)  # the owner keeps the original tables
+    state.logged_out = False
+
+
 def gate() -> None:
     """Username + password login that stays valid for 6 hours (also across page reloads).
 
-    Active only when ``auth_username`` and ``auth_password_hash`` are configured (secrets or env vars).
+    Active only when ``auth_username`` and ``auth_password_hash`` are configured (secrets or env vars). That login is the
+    owner; the owner can add more people in Settings, and each of them sees only their own data.
     """
-    username = _config("auth_username", "PLUSONE_USERNAME")
-    stored_hash = _config("auth_password_hash", "PLUSONE_PASSWORD_HASH")
-    if not username or not stored_hash:
+    owner = _config("auth_username", "PLUSONE_USERNAME")
+    owner_hash = _config("auth_password_hash", "PLUSONE_PASSWORD_HASH")
+    if not owner or not owner_hash:
         return
-    key = auth.signing_key(stored_hash, _config("auth_secret", "PLUSONE_AUTH_SECRET"))
+    secret = _config("auth_secret", "PLUSONE_AUTH_SECRET")
     state = st.session_state
 
     pending = state.pop("pending_cookie", None)  # "" means clear the cookie, a token means set it
@@ -115,32 +148,36 @@ def gate() -> None:
     if state.get("auth_exp", 0) > time.time():
         return
     if not state.get("logged_out"):
-        exp = auth.verify_token(st.context.cookies.get(auth.COOKIE_NAME), username, key)
-        if exp:
-            state.auth_exp = exp
-            return
+        cookie = auth.decode_cookie(st.context.cookies.get(auth.COOKIE_NAME))
+        who = _principal(cookie[0], owner, owner_hash) if cookie else None
+        if cookie and who:
+            exp = auth.verify_token(cookie[1], cookie[0], auth.signing_key(who[1], secret))
+            if exp:
+                _enter(cookie[0], who[0], exp)
+                return
 
     st.logo("assets/logo.svg", icon_image="assets/icon.svg")
     st.title("PlusOne", icon=":material/lock:")
     st.caption("Sign in to continue. You'll stay signed in for 6 hours.")
-    limiter = _limiter()
-    locked = limiter.locked_for()
     with st.form("login", border=False):
         entered_user = st.text_input("Username", autocomplete="username", key="login_user")
         entered_pass = st.text_input("Password", type="password", autocomplete="current-password", key="login_pass")
-        submitted = st.form_submit_button("Sign in", type="primary", icon=":material/login:", width="stretch", disabled=locked > 0)
-    if locked:
-        st.error(f"Too many attempts. Try again in {locked // 60 + 1} min.", icon=":material/timer:")
-    elif submitted:
-        # Always run the password hash so timing doesn't reveal whether the username was right.
-        pass_ok = auth.verify_password(entered_pass, stored_hash)
-        user_ok = hmac.compare_digest(entered_user.encode(), username.encode())
-        if pass_ok and user_ok:
+        submitted = st.form_submit_button("Sign in", type="primary", icon=":material/login:", width="stretch")
+    if submitted:
+        name = entered_user.strip()
+        limiter = _limiter(name)
+        locked = limiter.locked_for()
+        if locked:
+            st.error(f"Too many attempts. Try again in {locked // 60 + 1} min.", icon=":material/timer:")
+            st.stop()
+        # The password hash always runs, so timing doesn't reveal whether the username exists.
+        who = _principal(name, owner, owner_hash)
+        pass_ok = auth.verify_password(entered_pass, who[1] if who else accounts._dummy_hash())
+        if who and pass_ok:
             limiter.reset()
-            token = auth.make_token(username, key)
-            state.auth_exp = auth.verify_token(token, username, key)
-            state.logged_out = False
-            state.pending_cookie = token
+            token = auth.make_token(name, auth.signing_key(who[1], secret))
+            _enter(name, who[0], auth.verify_token(token, name, auth.signing_key(who[1], secret)) or 0)
+            state.pending_cookie = auth.encode_cookie(name, token)
             st.rerun()
         limiter.record_failure()
         st.error("Wrong username or password.", icon=":material/error:")

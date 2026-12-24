@@ -218,12 +218,36 @@ def backend_name() -> str:
     return f"Postgres (schema {database_schema()})" if database_schema() else "Postgres"
 
 
-@st.cache_resource(show_spinner=False)
+def current_scope() -> str | None:
+    """Whose data this session sees: None is the owner (the original tables), else a person's own area (``u_name``)."""
+    try:
+        return st.session_state.get("scope") or None
+    except Exception:  # outside a Streamlit run
+        return None
+
+
 def engine() -> Engine:
-    url = database_url()
+    """The database engine for whoever is signed in."""
+    return engine_for(current_scope())
+
+
+def engine_for(scope: str | None = None) -> Engine:
+    return _engine(database_url(), scope, database_schema())
+
+
+def _scoped_sqlite_path(path: str, scope: str | None) -> str:
+    if not scope:
+        return path
+    p = Path(path)
+    return str(p.with_name(f"{p.stem}-{scope}{p.suffix}"))
+
+
+@st.cache_resource(show_spinner=False)
+def _engine(url: str, scope: str | None, owner_schema: str | None) -> Engine:
     if url.startswith("sqlite"):
-        Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
-        eng = create_engine(url, connect_args={"check_same_thread": False})
+        path = _scoped_sqlite_path(url.removeprefix("sqlite:///"), scope)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        eng = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
 
         @event.listens_for(eng, "connect")
         def _pragmas(dbapi_conn, _):  # pragma: no cover - driver hook
@@ -232,8 +256,8 @@ def engine() -> Engine:
             cur.execute("PRAGMA journal_mode=WAL")
             cur.close()
     else:
-        eng = create_engine(url, pool_pre_ping=True, pool_size=3, pool_recycle=300)
-        schema = database_schema()
+        eng = create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2, pool_recycle=300)
+        schema = scope or owner_schema
         if schema:
             with eng.begin() as conn:
                 conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
@@ -320,6 +344,12 @@ def _stmt(sql: str, params: dict):
 
 def query(sql: str, **params) -> pd.DataFrame:
     with engine().connect() as conn:
+        return pd.read_sql_query(_stmt(sql, params), conn, params=params or None)
+
+
+def query_scoped(scope: str | None, sql: str, **params) -> pd.DataFrame:
+    """Read from one person's tables explicitly (used by tests and admin tools, never by pages)."""
+    with engine_for(scope).connect() as conn:
         return pd.read_sql_query(_stmt(sql, params), conn, params=params or None)
 
 

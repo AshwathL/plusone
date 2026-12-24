@@ -4,7 +4,7 @@ import zipfile
 import pandas as pd
 import streamlit as st
 
-from plusone import db, sheet_import, store, ui
+from plusone import accounts, db, sheet_import, store, ui
 
 settings = store.get_settings()
 
@@ -35,8 +35,60 @@ if st.button("Edit profile and activity", icon=":material/person:"):
 
 if ui.auth_configured():
     st.markdown("#### Account")
-    st.caption("You're signed in. Sessions last 6 hours, then ask for your password again.")
+    st.caption(f"Signed in as **{st.session_state.get('user', '')}**. Sessions last 6 hours, then ask for your password again.")
     st.button("Sign out", icon=":material/logout:", on_click=ui.sign_out)
+    if not ui.is_owner():
+        with st.expander("Change my password", icon=":material/key:"):
+            with st.form("pw_change", border=False, clear_on_submit=True):
+                old_pw = st.text_input("Current password", type="password", autocomplete="current-password", key="pw_old")
+                new_pw = st.text_input("New password (10+ characters)", type="password", autocomplete="new-password", key="pw_new")
+                new_pw2 = st.text_input("New password again", type="password", autocomplete="new-password", key="pw_new2")
+                changed = st.form_submit_button("Change password", icon=":material/check:")
+            if changed:
+                me = str(st.session_state.get("user", ""))
+                if not accounts.verify_login(me, old_pw):
+                    st.error("Your current password is wrong.", icon=":material/error:")
+                elif new_pw != new_pw2:
+                    st.error("The new passwords don't match.", icon=":material/error:")
+                else:
+                    try:
+                        accounts.set_password(me, new_pw)
+                        st.success("Password changed. Other devices will ask you to sign in again.", icon=":material/check_circle:")
+                    except ValueError as e:
+                        st.error(str(e), icon=":material/error:")
+    else:
+        with st.expander("People who can use this app", icon=":material/group:"):
+            st.caption("Each person you add gets their own private workouts, food log and settings. You can't see their data and they can't see yours. "
+                       "Type a temporary password here yourself, tell them, and ask them to change it under Settings → Account.")
+            with st.form("user_add", border=False, clear_on_submit=True):
+                new_name = st.text_input("Username", key="user_new_name", help="Lowercase letters, digits and underscores")
+                new_pass = st.text_input("Temporary password (10+ characters)", type="password", autocomplete="new-password", key="user_new_pass")
+                added = st.form_submit_button("Add person", icon=":material/person_add:")
+            if added:
+                try:
+                    created = accounts.create_user(new_name, new_pass, str(st.session_state.get("user", "")))
+                    st.success(f"Added {created}. They can sign in now.", icon=":material/check_circle:")
+                except ValueError as e:
+                    st.error(str(e), icon=":material/error:")
+            people = accounts.list_users()
+            if people.empty:
+                st.caption("Nobody else yet.")
+            else:
+                st.dataframe(people.rename(columns={"username": "Person", "created_at": "Added"}), hide_index=True, width="stretch")
+                who = st.selectbox("Manage", people["username"].tolist(), key="user_pick")
+                with st.form("user_reset", border=False, clear_on_submit=True):
+                    reset_pass = st.text_input("New temporary password for them", type="password", autocomplete="new-password", key="user_reset_pass")
+                    reset = st.form_submit_button("Reset password", icon=":material/lock_reset:")
+                if reset:
+                    try:
+                        accounts.set_password(who, reset_pass)
+                        st.success(f"Password for {who} reset.", icon=":material/check_circle:")
+                    except ValueError as e:
+                        st.error(str(e), icon=":material/error:")
+                if st.button(f"Remove {who}'s access", icon=":material/person_remove:", key="user_remove",
+                             help="Their login stops working. Their data is kept, and returns if you add the same name again."):
+                    accounts.remove_user(who)
+                    st.rerun()
 else:
     st.warning(
         "Anyone with the link can open this app. Set `auth_username` and `auth_password_hash` in your secrets "

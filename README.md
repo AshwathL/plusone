@@ -55,10 +55,12 @@ to bring everything back) or point the app at a free hosted Postgres such as Sup
 3. In the host's *Secrets* add one line, `database_url = "postgresql://postgres.<ref>:<password>@<pooler-host>:5432/postgres"`.
    The app creates its tables, turns on row-level security for them (so the project's public web API can't read your
    data) and uses that database from then on.
-4. Sharing one Supabase project with another person: give each person their own app on Streamlit Cloud (same repo,
-   their own login) and add `db_schema = "their_name"` to their Secrets. Each schema is a fully separate set of tables,
-   so nobody sees anyone else's data. Use the **Session pooler** string (port 5432); the transaction pooler can't keep
-   the schema setting.
+4. Several people on one app: the login in your Secrets is the **owner** and keeps the original tables. In
+   *Settings → Account → People who can use this app* the owner adds a username and a temporary password for each
+   person, who then signs in at the same link. Each person gets a private set of tables (a Postgres schema named
+   `u_<username>`, or a separate SQLite file), so nobody sees anyone else's workouts, food or backups. Use the **Session
+   pooler** string (port 5432); the transaction pooler can't keep the schema setting. Removing someone's access keeps
+   their data. (`db_schema` in Secrets is only for putting the owner's own tables in a named schema.)
 5. Move your existing data over: *Settings → Download backup* **before** adding the secret, then *Restore* after.
 
 ## Deploy on Streamlit Community Cloud

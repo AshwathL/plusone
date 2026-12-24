@@ -65,6 +65,22 @@ def verify_token(token: str | None, username: str, key: bytes, now: float | None
     return exp if exp > (now if now is not None else time.time()) else None
 
 
+def encode_cookie(username: str, token: str) -> str:
+    """Cookie value: the username in hex (so any username is cookie-safe), then the signed token."""
+    return f"{username.encode().hex()}.{token}"
+
+
+def decode_cookie(value: str | None) -> tuple[str, str] | None:
+    """(username, token) from a cookie made by ``encode_cookie``; None for anything else."""
+    if not value or value.count(".") != 2:
+        return None
+    hex_name, _, token = value.partition(".")
+    try:
+        return bytes.fromhex(hex_name).decode(), token
+    except ValueError:
+        return None
+
+
 class LoginLimiter:
     """Lock the login for ``window`` seconds after ``max_attempts`` failures within that window."""
 

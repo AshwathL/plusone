@@ -9,14 +9,14 @@ ui.gate()
 
 
 @st.cache_resource(show_spinner="Setting up your database…")
-def prepare_database() -> bool:
-    """Create tables and seed the exercise and food libraries and starter dishes once per server process."""
-    db.engine()
+def prepare_database(scope: str | None) -> bool:
+    """Create tables and seed the exercise and food libraries and starter dishes, once per person per server process."""
+    db.engine_for(scope)
     food.sync_starter_recipes()
     return True
 
 
-prepare_database()
+prepare_database(db.current_scope())
 st.logo("assets/logo.svg", icon_image="assets/icon.svg")
 
 page = st.navigation(
