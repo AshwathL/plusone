@@ -1,6 +1,13 @@
+import sys
+
 import streamlit as st
 
-from plusone import db, food, ui
+import bootguard
+
+if "pytest" not in sys.modules:  # in tests the suite has already imported plusone itself
+    bootguard.refresh_if_code_changed()  # must run before anything from plusone is imported
+
+from plusone import db, food, ui  # noqa: E402
 
 # No global page_title: each st.Page title becomes its own descriptive tab title.
 st.set_page_config(page_icon="assets/icon.svg", layout="centered", initial_sidebar_state="collapsed")
