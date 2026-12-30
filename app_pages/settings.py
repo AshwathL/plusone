@@ -16,9 +16,14 @@ def persist(setting: str, widget_key: str, convert=None) -> None:
 
 st.markdown("#### Preferences")
 st.segmented_control(
-    "Weight units", ["kg", "lb"], default=settings["units"], required=True, key="units_w",
+    "Body weight units", ["kg", "lb"], default=settings["body_units"], required=True, key="body_units_w",
+    on_change=persist, args=("body_units", "body_units_w"),
+    help="Used for weigh-ins, trend, fat and lean mass and the plan. Kilograms also means centimetres for measurements.",
+)
+st.segmented_control(
+    "Gym weight units", ["kg", "lb"], default=settings["units"], required=True, key="units_w",
     on_change=persist, args=("units", "units_w"),
-    help="Everything is stored in kg, so you can switch back and forth without losing precision.",
+    help="Used for the weights you lift. Everything is stored in kg, so you can switch back and forth without losing precision.",
 )
 st.number_input(
     "Default rest between sets (seconds)", 0, 600, int(settings["rest_default"]), step=15, key="rest_w",

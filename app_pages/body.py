@@ -6,7 +6,7 @@ import streamlit as st
 from plusone import calc, charts, store, training, ui
 
 settings = store.get_settings()
-units = ui.get_units(settings)
+units = ui.get_body_units(settings)  # body weight; gym weights use ui.get_units
 log = store.body_frame()
 today = ui.today()
 profile_ok = store.profile_complete(settings)

@@ -14,7 +14,8 @@ from plusone import calc, db, seed, training
 # --------------------------------------------------------------------------- #
 
 DEFAULTS: dict[str, object] = {
-    "units": "kg",
+    "units": "kg",  # weights lifted in the gym
+    "body_units": "kg",  # body weight, fat and lean mass, and measurements (cm for kg, inches for lb)
     "sex": "",
     "birthdate": "",
     "height_cm": 0.0,

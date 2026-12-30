@@ -44,8 +44,15 @@ class Units:
 
 
 def get_units(settings: dict | None = None) -> Units:
+    """Units for the weights you lift in the gym."""
     s = settings or store.get_settings()
     return Units(s["units"])
+
+
+def get_body_units(settings: dict | None = None) -> Units:
+    """Units for body weight, fat and lean mass and measurements. Can differ from the gym units."""
+    s = settings or store.get_settings()
+    return Units(s["body_units"])
 
 
 def today() -> date:
@@ -189,14 +196,15 @@ def profile_dialog() -> None:
     s = store.get_settings()
     cm_per_in = 2.54
     with st.form("profile_form", border=False):
-        units = st.segmented_control("Units", ["kg", "lb"], default=s["units"], required=True, key="pf_units")
+        body_units = st.segmented_control("Body weight units", ["kg", "lb"], default=s["body_units"], required=True, key="pf_body_units")
+        units = st.segmented_control("Gym weight units", ["kg", "lb"], default=s["units"], required=True, key="pf_units")
         sex = st.segmented_control(
             "Sex (used by the body-fat and calorie equations)", ["male", "female"], default=s["sex"] or None,
             format_func=str.title, key="pf_sex",
         )
         default_birth = date.fromisoformat(s["birthdate"]) if s["birthdate"] else date(1995, 1, 1)
         birth = st.date_input("Birth date", value=default_birth, min_value=date(1940, 1, 1), max_value=today(), key="pf_birth")
-        if units == "kg":
+        if s["body_units"] == "kg":  # follows the saved choice; a change here applies after you save
             height_cm = st.number_input("Height (cm)", 100.0, 230.0, float(s["height_cm"] or 175.0), step=1.0, key="pf_h_cm")
         else:
             height_in = st.number_input("Height (in)", 40.0, 90.0, round((s["height_cm"] or 175.0) / cm_per_in, 1), step=0.5, key="pf_h_in")
@@ -215,7 +223,7 @@ def profile_dialog() -> None:
             st.error("Pick male or female so the equations use the right coefficients.", icon=":material/error:")
             return
         store.set_settings(
-            units=units, sex=sex, birthdate=birth.isoformat(), height_cm=round(float(height_cm), 1), neat=neat,
+            units=units, body_units=body_units, sex=sex, birthdate=birth.isoformat(), height_cm=round(float(height_cm), 1), neat=neat,
             sessions_per_week=int(sessions), session_minutes=int(minutes), cardio_minutes_per_week=int(cardio),
         )
         st.rerun()
