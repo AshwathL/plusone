@@ -108,3 +108,8 @@ def test_backup_restore_roundtrip(tmp_db):
     assert store.workout_detail(wid)["reps"].iloc[0] == 5
 
     assert len(store.body_frame()) == 1  # the stray entry was replaced by the backup's contents
+
+
+def test_login_page_says_why_a_saved_sign_in_was_not_used(login_env):
+    at = AppTest.from_file(str(APP), default_timeout=30).run()
+    assert any("Why you're seeing this" in c.value and "No saved sign-in reached" in c.value for c in at.caption)

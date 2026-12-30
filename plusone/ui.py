@@ -135,6 +135,26 @@ def _enter(name: str, owner: bool, exp: int) -> None:
     state.logged_out = False
 
 
+def _saved_login(owner: str, owner_hash: str, secret: str | None) -> tuple[tuple[str, bool, int] | None, str]:
+    """Check the browser's "stay signed in" cookie. Returns ((name, is_owner, expiry), reason); the reason says why not."""
+    try:
+        raw = st.context.cookies.get(auth.COOKIE_NAME)
+    except Exception:  # no request context
+        raw = None
+    if not isinstance(raw, str) or not raw:
+        return None, "No saved sign-in reached the app from this device (the browser didn't keep or send the cookie)."
+    cookie = auth.decode_cookie(raw)
+    if not cookie:
+        return None, "A saved sign-in was found but its format is old or damaged."
+    who = _principal(cookie[0], owner, owner_hash)
+    if not who:
+        return None, "The saved sign-in belongs to an account that no longer exists."
+    exp = auth.verify_token(cookie[1], cookie[0], auth.signing_key(who[1], secret))
+    if not exp:
+        return None, "The saved sign-in expired (they last 6 hours) or the password or secret changed since."
+    return (cookie[0], who[0], exp), "ok"
+
+
 def gate() -> None:
     """Username + password login that stays valid for 6 hours (also across page reloads).
 
@@ -154,18 +174,17 @@ def gate() -> None:
 
     if state.get("auth_exp", 0) > time.time():
         return
+    why = "You signed out on this device."
     if not state.get("logged_out"):
-        cookie = auth.decode_cookie(st.context.cookies.get(auth.COOKIE_NAME))
-        who = _principal(cookie[0], owner, owner_hash) if cookie else None
-        if cookie and who:
-            exp = auth.verify_token(cookie[1], cookie[0], auth.signing_key(who[1], secret))
-            if exp:
-                _enter(cookie[0], who[0], exp)
-                return
+        found, why = _saved_login(owner, owner_hash, secret)
+        if found:
+            _enter(*found)
+            return
 
     st.logo("assets/logo.svg", icon_image="assets/icon.svg")
     st.title("PlusOne", icon=":material/lock:")
     st.caption("Sign in to continue. You'll stay signed in for 6 hours.")
+    st.caption(f":material/info: Why you're seeing this: {why}")
     with st.form("login", border=False):
         entered_user = st.text_input("Username", autocomplete="username", key="login_user")
         entered_pass = st.text_input("Password", type="password", autocomplete="current-password", key="login_pass")

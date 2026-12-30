@@ -4,7 +4,7 @@ import zipfile
 import pandas as pd
 import streamlit as st
 
-from plusone import accounts, db, sheet_import, store, ui
+from plusone import accounts, auth, db, sheet_import, store, ui
 
 settings = store.get_settings()
 
@@ -42,6 +42,11 @@ if ui.auth_configured():
     st.markdown("#### Account")
     st.caption(f"Signed in as **{st.session_state.get('user', '')}**. Sessions last 6 hours, then ask for your password again.")
     st.button("Sign out", icon=":material/logout:", on_click=ui.sign_out)
+    remembered = isinstance(st.context.cookies.get(auth.COOKIE_NAME), str)
+    st.caption(
+        ":material/check_circle: This device is set to remember your sign-in." if remembered else
+        ":material/warning: This device hasn't sent a saved sign-in yet. Reload the page; if this stays, the browser or host is dropping the cookie."
+    )
     if not ui.is_owner():
         with st.expander("Change my password", icon=":material/key:"):
             with st.form("pw_change", border=False, clear_on_submit=True):
