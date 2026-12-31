@@ -235,6 +235,27 @@ def engine_for(scope: str | None = None) -> Engine:
     return _engine(database_url(), scope, database_schema())
 
 
+def use_schema(schema: str):
+    """Connect hook that creates the schema if needed and points the connection at it, or fails rather than carry on
+    in the wrong place."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", schema):
+        raise ValueError(f"Not a safe schema name: {schema!r}")
+
+    def hook(dbapi_conn, _record) -> None:
+        cur = dbapi_conn.cursor()
+        cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        cur.execute(f'SET search_path TO "{schema}"')
+        cur.execute("SELECT current_schema()")
+        row = cur.fetchone()
+        cur.close()
+        dbapi_conn.commit()  # a rolled-back SET would be undone when the pool resets the connection
+        if not row or row[0] != schema:
+            dbapi_conn.close()
+            raise RuntimeError(f"Could not switch the database connection to schema {schema!r}.")
+
+    return hook
+
+
 def _scoped_sqlite_path(path: str, scope: str | None) -> str:
     if not scope:
         return path
@@ -259,15 +280,9 @@ def _engine(url: str, scope: str | None, owner_schema: str | None) -> Engine:
         eng = create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2, pool_recycle=300)
         schema = scope or owner_schema
         if schema:
-            with eng.begin() as conn:
-                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
-
-            @event.listens_for(eng, "connect")
-            def _search_path(dbapi_conn, _):  # pragma: no cover - driver hook; needs a session-mode connection
-                cur = dbapi_conn.cursor()
-                cur.execute(f'SET search_path TO "{schema}"')
-                cur.close()
-                dbapi_conn.commit()  # a rolled-back SET would be undone when the pool resets the connection
+            # Registered before ANY connection exists: a connection opened earlier would sit in the pool still pointing at
+            # the default tables (the owner's) and quietly read and write the wrong person's data.
+            event.listen(eng, "connect", use_schema(schema))
     metadata.create_all(eng)
     if eng.dialect.name == "postgresql":
         # Supabase publishes every table in the public schema through its web API. Row-level security with no policies
